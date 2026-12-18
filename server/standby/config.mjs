@@ -8,7 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * Never logs secrets, tokens, phone numbers, emails, or coordinates.
  */
 export function loadStandbyConfig(env = process.env) {
-  const port = Number(env.STANDBY_PORT || 8787);
+  const port = Number(env.STANDBY_PORT || env.PORT || 8787);
   const host = env.STANDBY_HOST || '127.0.0.1';
   const dbPath = env.STANDBY_DB_PATH
     ? path.resolve(env.STANDBY_DB_PATH)

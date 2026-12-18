@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: saathi-standby-api
+    runtime: docker
+    dockerfilePath: ./server/standby/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/standby/health
+    autoDeploy: true
+    envVars:
+      - key: STANDBY_HOST
+        value: 0.0.0.0
+      - key: STANDBY_DB_PATH
+        value: /data/standby.sqlite
+      - key: STANDBY_DEMO_MODE
+        value: "true"
+      - key: STANDBY_DELIVERY_MODE
+        value: simulated
+      - key: STANDBY_PUBLIC_BASE_URL
+        sync: false # Set to your Vercel URL, e.g. https://saathi.vercel.app
+      - key: STANDBY_ALLOWED_ORIGINS
+        sync: false # Set to your Vercel URL, e.g. https://saathi.vercel.app
