@@ -17,6 +17,7 @@ export interface StandbyContact {
   destinationMasked: string;
   isVerified: boolean;
   isDemoAllowlisted: boolean;
+  verifiedAtUtc?: string | null;
 }
 
 export interface StandbyNextStepPreset {
@@ -57,6 +58,8 @@ export interface StandbySession {
     state: StandbyDeliveryState;
     channel: 'email' | 'simulated_inbox';
     mode: StandbyDeliveryMode;
+    providerAcceptedAtUtc?: string | null;
+    error?: string | null;
     acknowledgedAtUtc: string | null;
     acknowledgmentCount: number;
   };
@@ -78,6 +81,7 @@ export interface StandbyBootstrap {
   presets: StandbyNextStepPreset[];
   contacts: StandbyContact[];
   session: StandbySession | null;
+  history: StandbySession[];
 }
 
 export interface StandbyRecipientView {

@@ -1,11 +1,28 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, AlertCircle, MapPin, ShieldCheck, Inbox } from 'lucide-react';
+import {
+  ArrowLeft,
+  AlertCircle,
+  MapPin,
+  ShieldCheck,
+  Inbox,
+  UserPlus,
+  Trash2,
+  CheckCircle2,
+  Mail
+} from 'lucide-react';
 import { deviceLocationService } from '../../services/deviceLocationService';
-import { formatLocalTime, formatLocalDateTime } from '../../services/standbyApi';
+import {
+  standbyApi,
+  StandbyApiError,
+  formatLocalTime,
+  formatLocalDateTime
+} from '../../services/standbyApi';
 import type {
   CreateStandbyInput,
   StandbyBootstrap,
-  StandbyLocationSnapshot
+  StandbyContact,
+  StandbyLocationSnapshot,
+  StandbySessionState
 } from '../../types/standby';
 import './standby.css';
 
@@ -15,10 +32,17 @@ interface StandbySetupScreenProps {
   submitting: boolean;
   setupError: string | null;
   onStart: (input: CreateStandbyInput) => void;
-  onRetryBootstrap?: () => void;
+  onContactsChanged: () => Promise<void> | void;
   onBack: () => void;
   onOpenDemoInbox?: () => void;
 }
+
+const HISTORY_BADGE_MAP: Record<StandbySessionState, { label: string; cls: string }> = {
+  ACTIVE: { label: 'Active', cls: 'stby-badge-active' },
+  CHECKED_IN: { label: 'Checked in', cls: 'stby-badge-done' },
+  ENDED: { label: 'Ended', cls: 'stby-badge-ended' },
+  MISSED: { label: 'Missed', cls: 'stby-badge-missed' }
+};
 
 export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
   bootstrap,
@@ -26,10 +50,15 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
   submitting,
   setupError,
   onStart,
+  onContactsChanged,
   onBack,
   onOpenDemoInbox
 }) => {
-  const defaultPresetDuration = bootstrap.demoMode ? 60 : 900; // 1 min in demo, 15 min otherwise
+  const contacts = useMemo(() => bootstrap.contacts ?? [], [bootstrap.contacts]);
+  const presets = useMemo(() => bootstrap.presets ?? [], [bootstrap.presets]);
+  const history = useMemo(() => bootstrap.history ?? [], [bootstrap.history]);
+
+  const defaultPresetDuration = bootstrap.demoMode ? 60 : 900;
   const [durationMode, setDurationMode] = useState<'preset' | 'custom'>('preset');
   const [selectedDurationSec, setSelectedDurationSec] = useState<number>(defaultPresetDuration);
   const [customDateTime, setCustomDateTime] = useState<string>(() => {
@@ -38,12 +67,22 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   });
 
-  const contacts = useMemo(() => bootstrap.contacts ?? [], [bootstrap.contacts]);
-  const presets = useMemo(() => bootstrap.presets ?? [], [bootstrap.presets]);
+  const [contactId, setContactId] = useState<string>(() => {
+    const firstVerified = contacts.find((c) => c.isVerified);
+    return firstVerified?.id || contacts[0]?.id || '';
+  });
 
-  const [contactId, setContactId] = useState<string>(contacts[0]?.id || '');
+  // Inline add-contact & verification state
+  const [showAddForm, setShowAddForm] = useState<boolean>(contacts.length === 0);
+  const [newName, setNewName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [contactBusy, setContactBusy] = useState(false);
+  const [contactNotice, setContactNotice] = useState<string | null>(null);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [verifyingContactId, setVerifyingContactId] = useState<string | null>(null);
+  const [verifyCode, setVerifyCode] = useState('');
 
-  // Explicit safe defaults required by spec:
+  // Safe defaults required by spec:
   // - Default to "Do not call this phone"
   // - Share no location by default
   const [allowCallback, setAllowCallback] = useState<boolean>(false);
@@ -52,17 +91,17 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
   const [locLoading, setLocLoading] = useState(false);
   const [locError, setLocError] = useState<string | null>(null);
 
-  const [nextStepCode, setNextStepCode] = useState<string>(
-    presets[0]?.code || 'text_first'
-  );
+  const [nextStepCode, setNextStepCode] = useState<string>(presets[0]?.code || 'text_first');
   const [customInstruction, setCustomInstruction] = useState<string>('');
 
-  const selectedContact = contacts.find((c) => c.id === contactId) || null;
+  const selectedContact: StandbyContact | null =
+    contacts.find((c) => c.id === contactId) || contacts.find((c) => c.isVerified) || null;
+  const effectiveContactId = selectedContact?.id || '';
   const selectedPreset = presets.find((p) => p.code === nextStepCode);
 
   const durationOptions = useMemo(() => {
     const list = [
-      { label: '1 min', sub: 'Demo', seconds: 60 },
+      { label: '1 min', sub: 'Quick test', seconds: 60 },
       { label: '15 min', sub: 'Quick errand', seconds: 900 },
       { label: '30 min', sub: 'Short trip', seconds: 1800 },
       { label: '1 hour', sub: 'Standard', seconds: 3600 }
@@ -82,6 +121,90 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
     nextStepCode === 'custom'
       ? customInstruction.trim() || '(Write a short instruction above)'
       : selectedPreset?.text || presets[0]?.text || '';
+
+  const handleAddContact = async () => {
+    setContactBusy(true);
+    setContactError(null);
+    setContactNotice(null);
+    try {
+      const res = await standbyApi.addContact({
+        displayName: newName.trim(),
+        email: newEmail.trim()
+      });
+      setNewName('');
+      setNewEmail('');
+      setContactNotice(res.message);
+      setContactId(res.contact.id);
+      if (res.verificationRequired) {
+        setVerifyingContactId(res.contact.id);
+        setVerifyCode('');
+      } else {
+        setShowAddForm(false);
+      }
+      await onContactsChanged();
+    } catch (err) {
+      setContactError(
+        err instanceof StandbyApiError ? err.message : 'Could not save trusted contact.'
+      );
+    } finally {
+      setContactBusy(false);
+    }
+  };
+
+  const handleVerifyContact = async (id: string) => {
+    setContactBusy(true);
+    setContactError(null);
+    setContactNotice(null);
+    try {
+      await standbyApi.verifyContact(id, verifyCode.trim());
+      setVerifyingContactId(null);
+      setVerifyCode('');
+      setShowAddForm(false);
+      setContactId(id);
+      setContactNotice('Contact verified. Ready for real email alerts.');
+      await onContactsChanged();
+    } catch (err) {
+      setContactError(
+        err instanceof StandbyApiError ? err.message : 'Verification failed.'
+      );
+    } finally {
+      setContactBusy(false);
+    }
+  };
+
+  const handleResendCode = async (id: string) => {
+    setContactBusy(true);
+    setContactError(null);
+    setContactNotice(null);
+    try {
+      const res = await standbyApi.resendContactCode(id);
+      setContactNotice(res.message);
+    } catch (err) {
+      setContactError(
+        err instanceof StandbyApiError ? err.message : 'Could not resend code.'
+      );
+    } finally {
+      setContactBusy(false);
+    }
+  };
+
+  const handleDeleteContact = async (id: string) => {
+    setContactBusy(true);
+    setContactError(null);
+    setContactNotice(null);
+    try {
+      await standbyApi.deleteContact(id);
+      if (contactId === id) setContactId('');
+      if (verifyingContactId === id) setVerifyingContactId(null);
+      await onContactsChanged();
+    } catch (err) {
+      setContactError(
+        err instanceof StandbyApiError ? err.message : 'Could not remove contact.'
+      );
+    } finally {
+      setContactBusy(false);
+    }
+  };
 
   const handleToggleLocation = async (checked: boolean) => {
     setShareLocation(checked);
@@ -119,10 +242,10 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!contactId) return;
+    if (!effectiveContactId || !selectedContact?.isVerified) return;
 
     const input: CreateStandbyInput = {
-      contactId,
+      contactId: effectiveContactId,
       allowCallback,
       nextStepCode,
       nextStepText: nextStepCode === 'custom' ? customInstruction.trim() : undefined,
@@ -140,7 +263,8 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
   };
 
   const canSubmit =
-    Boolean(contactId) &&
+    Boolean(effectiveContactId) &&
+    Boolean(selectedContact?.isVerified) &&
     !submitting &&
     !locLoading &&
     (nextStepCode !== 'custom' || customInstruction.trim().length > 0) &&
@@ -164,17 +288,27 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
             <div className="stby-subtitle">Opt-in timed check-in</div>
           </div>
         </div>
-        {bootstrap.deliveryMode === 'simulated' && (
-          <span className="stby-badge stby-badge-sim">Demo inbox</span>
+        {bootstrap.deliveryMode === 'live' ? (
+          <span className="stby-badge stby-badge-done">
+            <Mail size={11} aria-hidden="true" />
+            Email live
+          </span>
+        ) : (
+          <span className="stby-badge stby-badge-sim">Simulated inbox</span>
         )}
       </header>
 
       <form className="stby-scroll" onSubmit={handleSubmit}>
-        <div className="stby-status-banner stby-banner-neutral">
+        <div
+          className={`stby-status-banner ${
+            bootstrap.deliveryMode === 'live' ? 'stby-banner-calm' : 'stby-banner-neutral'
+          }`}
+        >
           <ShieldCheck size={17} aria-hidden="true" />
           <div>
-            Sends nothing unless you start it and miss the deadline. Standby does not detect
-            assaults, replace SOS, or dispatch emergency services.
+            {bootstrap.deliveryMode === 'live'
+              ? 'Real email delivery is active. Alerts send only if you start Standby and miss the deadline.'
+              : 'Demo inbox mode: add any recipient below to test the full flow. Set RESEND_API_KEY and RESEND_FROM_EMAIL on the server to send real emails.'}
           </div>
         </div>
 
@@ -187,6 +321,194 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
             </div>
           </div>
         )}
+
+        {/* Trusted Contacts (Real Add / Verify / Delete) */}
+        <section className="stby-card" aria-labelledby="stby-contact-heading">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div id="stby-contact-heading" className="stby-section-label">
+              Trusted contact
+            </div>
+            <button
+              type="button"
+              className="stby-btn-quiet"
+              style={{ padding: '2px 4px', minHeight: 28, textDecoration: 'none' }}
+              onClick={() => {
+                setShowAddForm((prev) => !prev);
+                setContactError(null);
+              }}
+            >
+              <UserPlus size={14} aria-hidden="true" />
+              <span>{showAddForm ? 'Close' : 'Add contact'}</span>
+            </button>
+          </div>
+
+          {contactNotice && (
+            <div className="stby-status-banner stby-banner-calm" role="status">
+              <CheckCircle2 size={16} aria-hidden="true" />
+              <div>{contactNotice}</div>
+            </div>
+          )}
+
+          {contactError && (
+            <div className="stby-status-banner stby-banner-error" role="alert">
+              <AlertCircle size={16} aria-hidden="true" />
+              <div>{contactError}</div>
+            </div>
+          )}
+
+          {showAddForm && (
+            <div className="stby-inline-form">
+              <div className="stby-field">
+                <label htmlFor="stby-new-name" className="stby-label">
+                  Contact name
+                </label>
+                <input
+                  id="stby-new-name"
+                  type="text"
+                  className="stby-input"
+                  placeholder="e.g. Priya Sharma"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  maxLength={80}
+                />
+              </div>
+              <div className="stby-field">
+                <label htmlFor="stby-new-email" className="stby-label">
+                  Email address
+                </label>
+                <input
+                  id="stby-new-email"
+                  type="email"
+                  className="stby-input"
+                  placeholder="e.g. priya@example.com"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  maxLength={200}
+                />
+              </div>
+              <div className="stby-caption">
+                {bootstrap.deliveryMode === 'live'
+                  ? 'We will email a 6-digit code so they confirm consent before receiving alerts.'
+                  : 'Saved privately to your device profile for testing. No real email is sent until Resend credentials are configured.'}
+              </div>
+              <div className="stby-inline-actions">
+                <button
+                  type="button"
+                  className="stby-btn-secondary"
+                  onClick={() => {
+                    setShowAddForm(false);
+                    setContactError(null);
+                  }}
+                  disabled={contactBusy}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="stby-btn-primary"
+                  style={{ minHeight: 44 }}
+                  onClick={handleAddContact}
+                  disabled={contactBusy || newName.trim().length < 2 || !newEmail.includes('@')}
+                >
+                  {contactBusy ? 'Saving…' : 'Save contact'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {contacts.length === 0 ? (
+            <div className="stby-card-muted">
+              <div className="stby-caption">
+                No trusted contact added yet. Add someone’s name and email above to set up Standby.
+              </div>
+            </div>
+          ) : (
+            <div className="stby-radio-list" role="radiogroup" aria-label="Select one trusted contact">
+              {contacts.map((c) => {
+                const isSelected = c.id === effectiveContactId;
+                return (
+                  <div key={c.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className={`stby-contact-row ${isSelected ? 'selected' : ''}`}>
+                      <label className="stby-contact-pick">
+                        <input
+                          type="radio"
+                          name="stby-contact"
+                          checked={isSelected}
+                          onChange={() => {
+                            setContactId(c.id);
+                            if (!c.isVerified) setVerifyingContactId(c.id);
+                          }}
+                        />
+                        <div className="stby-contact-meta">
+                          <div className="stby-label">{c.displayName}</div>
+                          <div className="stby-caption">{c.destinationMasked}</div>
+                          <div style={{ marginTop: 3 }}>
+                            {c.isVerified ? (
+                              <span className="stby-badge stby-badge-done">
+                                {c.channel === 'email' ? 'Verified email' : 'Ready (demo inbox)'}
+                              </span>
+                            ) : (
+                              <span className="stby-badge stby-badge-missed">
+                                Verification pending
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </label>
+                      <button
+                        type="button"
+                        className="stby-icon-danger"
+                        onClick={() => handleDeleteContact(c.id)}
+                        disabled={contactBusy}
+                        aria-label={`Remove ${c.displayName}`}
+                        title="Remove contact"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+
+                    {!c.isVerified && verifyingContactId === c.id && (
+                      <div className="stby-verify-box">
+                        <div className="stby-caption">
+                          Enter the 6-digit code sent to <strong>{c.destinationMasked}</strong>:
+                        </div>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          className="stby-input"
+                          placeholder="123456"
+                          value={verifyCode}
+                          onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          aria-label="6-digit verification code"
+                        />
+                        <div className="stby-inline-actions">
+                          <button
+                            type="button"
+                            className="stby-btn-secondary"
+                            onClick={() => handleResendCode(c.id)}
+                            disabled={contactBusy}
+                          >
+                            Resend code
+                          </button>
+                          <button
+                            type="button"
+                            className="stby-btn-primary"
+                            style={{ minHeight: 44 }}
+                            onClick={() => handleVerifyContact(c.id)}
+                            disabled={contactBusy || verifyCode.length !== 6}
+                          >
+                            Verify
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         {/* Deadline Picker */}
         <section className="stby-card" aria-labelledby="stby-deadline-heading">
@@ -240,41 +562,6 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
             <div className="stby-caption">
               Deadline preview: <strong>{formatLocalTime(previewDeadlineIso)}</strong> (confirmed
               using Saathi server time in UTC when you start).
-            </div>
-          )}
-        </section>
-
-        {/* Single Trusted Contact */}
-        <section className="stby-card" aria-labelledby="stby-contact-heading">
-          <div id="stby-contact-heading" className="stby-section-label">
-            Trusted contact
-          </div>
-          {contacts.length === 0 ? (
-            <div className="stby-caption">
-              No verified or allow-listed contacts are available yet.
-            </div>
-          ) : (
-            <div className="stby-field">
-              <label htmlFor="stby-contact-select" className="stby-label">
-                Choose one recipient
-              </label>
-              <select
-                id="stby-contact-select"
-                className="stby-select"
-                value={contactId}
-                onChange={(e) => setContactId(e.target.value)}
-              >
-                {contacts.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.displayName} — {c.destinationMasked}
-                  </option>
-                ))}
-              </select>
-              <div className="stby-caption">
-                {bootstrap.deliveryMode === 'simulated'
-                  ? 'Demo mode: alerts go to the clearly labelled Simulated Inbox (no real email/SMS sent).'
-                  : 'Verified allow-listed test email recipient.'}
-              </div>
             </div>
           )}
         </section>
@@ -430,13 +717,16 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
             </div>
           </div>
           <div className="stby-caption">
-            Private details (instructions, optional snapshot) stay behind the expiring link — never
-            inside notification previews.
+            Private details stay behind the expiring link — never inside notification previews.
           </div>
         </section>
 
         <button type="submit" className="stby-btn-primary" disabled={!canSubmit}>
-          {submitting ? 'Confirming with server…' : setupError ? 'Retry Start Standby' : 'Start Standby'}
+          {submitting
+            ? 'Confirming with server…'
+            : setupError
+            ? 'Retry Start Standby'
+            : 'Start Standby'}
         </button>
 
         {bootstrap.demoMode && onOpenDemoInbox && (
@@ -449,6 +739,36 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
             <Inbox size={15} aria-hidden="true" />
             <span>Open Demo Simulated Inbox</span>
           </button>
+        )}
+
+        {/* Real Check-in History */}
+        {history.length > 0 && (
+          <section className="stby-card" aria-labelledby="stby-history-heading">
+            <div id="stby-history-heading" className="stby-section-label">
+              Recent check-ins
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {history.slice(0, 5).map((item) => {
+                const badge = HISTORY_BADGE_MAP[item.state];
+                return (
+                  <div key={item.id} className="stby-history-item">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="stby-label" style={{ fontSize: '0.8rem' }}>
+                        {item.contact.displayName}
+                      </div>
+                      <div className="stby-caption">
+                        {formatLocalDateTime(item.deadlineUtc)}
+                        {item.delivery.state === 'ACKNOWLEDGED_BY_CONTACT'
+                          ? ' · Acknowledged'
+                          : ''}
+                      </div>
+                    </div>
+                    <span className={`stby-badge ${badge.cls}`}>{badge.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         )}
       </form>
     </div>

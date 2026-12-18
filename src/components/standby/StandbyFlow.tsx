@@ -260,6 +260,11 @@ export const StandbyFlow: React.FC<StandbyFlowProps> = ({ onBack, onOpenRecipien
           submitting={submitting}
           setupError={setupError}
           onStart={handleStart}
+          onContactsChanged={async () => {
+            const data = await standbyApi.bootstrap();
+            setBootstrap(data);
+            syncServerOffset(data.serverTimeUtc);
+          }}
           onBack={onBack}
           onOpenDemoInbox={() => setIsInboxOpen(true)}
         />

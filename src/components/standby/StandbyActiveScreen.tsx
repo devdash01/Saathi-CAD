@@ -284,7 +284,9 @@ export const StandbyActiveScreen: React.FC<StandbyActiveScreenProps> = ({
                       : ''
                   }. This does not confirm that you are safe or that help has arrived.`
                 : session.delivery.state === 'DELIVERY_FAILED'
-                ? 'The alert could not be delivered after retries. No automatic call or emergency escalation was made.'
+                ? `The alert could not be delivered after retries${
+                    session.delivery.error ? ` (${session.delivery.error})` : ''
+                  }. No automatic call or emergency escalation was made.`
                 : session.delivery.state === 'QUEUED'
                 ? 'Your check-in deadline passed and the alert is queued on Saathi’s server. No acknowledgment has arrived yet.'
                 : 'Your contact has not acknowledged receipt yet. An expired timer or sent alert does not guarantee a response.'}
@@ -332,6 +334,56 @@ export const StandbyActiveScreen: React.FC<StandbyActiveScreenProps> = ({
                   : 'Not shared'}
               </span>
             </div>
+          </div>
+
+          <div className="stby-timeline" aria-label="Session timeline">
+            <div className="stby-timeline-item">
+              <span className="stby-timeline-dot done" aria-hidden="true" />
+              <div className="stby-caption">
+                <strong>Started:</strong> {formatLocalDateTime(session.createdAtUtc)}
+              </div>
+            </div>
+            <div className="stby-timeline-item">
+              <span
+                className={`stby-timeline-dot ${
+                  session.state === 'MISSED' ? 'warn' : session.state === 'ACTIVE' ? '' : 'done'
+                }`}
+                aria-hidden="true"
+              />
+              <div className="stby-caption">
+                <strong>Deadline:</strong> {formatLocalDateTime(session.deadlineUtc)}
+              </div>
+            </div>
+            {session.state === 'MISSED' && (
+              <div className="stby-timeline-item">
+                <span
+                  className={`stby-timeline-dot ${
+                    session.delivery.state === 'DELIVERY_FAILED'
+                      ? 'err'
+                      : session.delivery.state === 'QUEUED'
+                      ? 'warn'
+                      : 'done'
+                  }`}
+                  aria-hidden="true"
+                />
+                <div className="stby-caption">
+                  <strong>Delivery:</strong>{' '}
+                  {getDeliveryLabel(session.delivery.state, session.delivery.mode)}
+                  {session.delivery.providerAcceptedAtUtc
+                    ? ` (${formatLocalTime(session.delivery.providerAcceptedAtUtc)})`
+                    : ''}
+                </div>
+              </div>
+            )}
+            {session.delivery.acknowledgedAtUtc && (
+              <div className="stby-timeline-item">
+                <span className="stby-timeline-dot done" aria-hidden="true" />
+                <div className="stby-caption">
+                  <strong>Contact acknowledged:</strong>{' '}
+                  {formatLocalDateTime(session.delivery.acknowledgedAtUtc)}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 

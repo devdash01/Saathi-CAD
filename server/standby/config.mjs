@@ -34,22 +34,26 @@ export function loadStandbyConfig(env = process.env) {
     .filter(Boolean);
 
   const requestedDeliveryMode = (env.STANDBY_DELIVERY_MODE || 'auto').toLowerCase();
-  const hasLiveEmailConfig = Boolean(resendApiKey && resendFromEmail && allowedRecipients.length > 0);
+  const hasLiveEmailConfig = Boolean(resendApiKey && resendFromEmail);
 
   let deliveryMode = 'simulated';
-  let deliveryReason = 'No real email/SMS provider credentials configured; using clearly labelled demo simulated inbox.';
+  let deliveryReason = 'Real email is not configured yet (missing RESEND_API_KEY and RESEND_FROM_EMAIL). Using demo simulated inbox.';
 
   if (requestedDeliveryMode === 'resend' || requestedDeliveryMode === 'live') {
     if (hasLiveEmailConfig) {
       deliveryMode = 'live';
-      deliveryReason = 'Resend test email API configured with recipient allow-list and Idempotency-Key.';
+      deliveryReason = allowedRecipients.length > 0
+        ? 'Real email enabled via Resend (restricted to STANDBY_ALLOWED_RECIPIENTS).'
+        : 'Real email enabled via Resend.';
     } else {
       deliveryMode = 'simulated';
-      deliveryReason = 'Live mode requested, but RESEND_API_KEY, RESEND_FROM_EMAIL, or STANDBY_ALLOWED_RECIPIENTS is missing. Falling back to simulated inbox.';
+      deliveryReason = 'Live mode requested, but RESEND_API_KEY or RESEND_FROM_EMAIL is missing. Falling back to simulated inbox.';
     }
   } else if (requestedDeliveryMode === 'auto' && hasLiveEmailConfig) {
     deliveryMode = 'live';
-    deliveryReason = 'Resend test email API configured with recipient allow-list and Idempotency-Key.';
+    deliveryReason = allowedRecipients.length > 0
+      ? 'Real email enabled via Resend (restricted to STANDBY_ALLOWED_RECIPIENTS).'
+      : 'Real email enabled via Resend.';
   }
 
   // Optional worker secret for POST /api/standby/internal/tick (cron triggers)

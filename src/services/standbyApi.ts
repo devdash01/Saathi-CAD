@@ -1,6 +1,7 @@
 import type {
   CreateStandbyInput,
   StandbyBootstrap,
+  StandbyContact,
   StandbyRecipientView,
   StandbySession,
   StandbySimulatedMessage
@@ -20,6 +21,30 @@ export class StandbyApiError extends Error {
 }
 
 const API_BASE = ((import.meta.env.VITE_STANDBY_API_BASE as string | undefined) || '').replace(/\/+$/, '');
+const DEVICE_ID_STORAGE_KEY = 'saathi_standby_device_id_v1';
+
+/**
+ * Generates a stable per-browser/device Standby identity so each visitor has
+ * isolated trusted contacts, active session, and check-in history.
+ */
+function getStandbyUserId(): string {
+  if (typeof window === 'undefined') return 'demo-user-ananya';
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+      return existing;
+    }
+    const rand =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 20)
+        : Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const created = `u_${rand}`;
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return 'demo-user-ananya';
+  }
+}
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -35,6 +60,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: {
         'Content-Type': 'application/json',
+        'X-Standby-User': getStandbyUserId(),
         ...(init?.headers || {})
       },
       cache: 'no-store'
@@ -104,6 +130,35 @@ export const standbyApi = {
       );
     }
     return data;
+  },
+
+  addContact(input: {
+    displayName: string;
+    email: string;
+  }): Promise<{ contact: StandbyContact; verificationRequired: boolean; message: string }> {
+    return requestJson('/api/standby/contacts', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    });
+  },
+
+  verifyContact(contactId: string, code: string): Promise<{ contact: StandbyContact }> {
+    return requestJson(`/api/standby/contacts/${encodeURIComponent(contactId)}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ code })
+    });
+  },
+
+  resendContactCode(contactId: string): Promise<{ ok: boolean; message: string }> {
+    return requestJson(`/api/standby/contacts/${encodeURIComponent(contactId)}/resend-code`, {
+      method: 'POST'
+    });
+  },
+
+  deleteContact(contactId: string): Promise<{ deleted: boolean; id: string }> {
+    return requestJson(`/api/standby/contacts/${encodeURIComponent(contactId)}`, {
+      method: 'DELETE'
+    });
   },
 
   createSession(input: CreateStandbyInput): Promise<{ session: StandbySession; serverTimeUtc: string }> {

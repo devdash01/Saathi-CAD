@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { deliverOutboxItem, maskDestination } from './delivery.mjs';
+import { deliverOutboxItem, maskDestination, sendVerificationEmail } from './delivery.mjs';
 
 export const NEXT_STEP_PRESETS = [
   {
@@ -103,6 +103,8 @@ function formatSessionRow(row, config) {
       state: row.delivery_state,
       channel: row.delivery_channel || row.contact_channel,
       mode: row.delivery_mode || config.deliveryMode,
+      providerAcceptedAtUtc: row.provider_accepted_at_utc || null,
+      error: row.delivery_error || null,
       acknowledgedAtUtc: row.acknowledged_at_utc,
       acknowledgmentCount: row.acknowledgment_count
     },
@@ -130,10 +132,10 @@ function resolveNextStep(code, customText) {
 export function listContactsForUser(db, userId) {
   const rows = db
     .prepare(
-      `SELECT id, display_name, channel, destination, is_verified, is_demo_allowlisted, created_at_utc
+      `SELECT id, display_name, channel, destination, is_verified, is_demo_allowlisted, created_at_utc, verified_at_utc
        FROM standby_contacts
        WHERE owner_user_id = ?
-       ORDER BY is_demo_allowlisted DESC, created_at_utc ASC`
+       ORDER BY is_verified DESC, is_demo_allowlisted DESC, created_at_utc DESC`
     )
     .all(userId);
 
@@ -143,8 +145,219 @@ export function listContactsForUser(db, userId) {
     channel: r.channel,
     destinationMasked: maskDestination(r.destination),
     isVerified: Boolean(r.is_verified),
-    isDemoAllowlisted: Boolean(r.is_demo_allowlisted)
+    isDemoAllowlisted: Boolean(r.is_demo_allowlisted),
+    verifiedAtUtc: r.verified_at_utc || null
   }));
+}
+
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 200;
+}
+
+function hashVerificationCode(code) {
+  return crypto.createHash('sha256').update(String(code).trim()).digest('hex');
+}
+
+function generateVerificationCode() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+export async function createStandbyContact(
+  db,
+  config,
+  userId,
+  input,
+  { nowDate = new Date(), fetchImpl = fetch } = {}
+) {
+  const displayName = String(input?.displayName || '').trim().slice(0, 80);
+  const email = String(input?.email || '').trim().toLowerCase();
+
+  if (displayName.length < 2) {
+    throw new StandbyError('INVALID_NAME', 'Enter a name for your trusted contact (at least 2 characters).');
+  }
+  if (!isValidEmail(email)) {
+    throw new StandbyError('INVALID_EMAIL', 'Enter a valid email address for your trusted contact.');
+  }
+
+  const countRow = db
+    .prepare('SELECT COUNT(*) AS count FROM standby_contacts WHERE owner_user_id = ?')
+    .get(userId);
+  if ((countRow?.count || 0) >= 10) {
+    throw new StandbyError('CONTACT_LIMIT', 'You can save up to 10 trusted contacts.');
+  }
+
+  const duplicate = db
+    .prepare('SELECT id FROM standby_contacts WHERE owner_user_id = ? AND lower(destination) = ? LIMIT 1')
+    .get(userId, email);
+  if (duplicate) {
+    throw new StandbyError('DUPLICATE_CONTACT', 'A contact with this email is already saved.', 409);
+  }
+
+  if (
+    config.deliveryMode === 'live' &&
+    config.allowedRecipients.length > 0 &&
+    !config.allowedRecipients.includes(email)
+  ) {
+    throw new StandbyError(
+      'RECIPIENT_NOT_ALLOWED',
+      'This server restricts email delivery to allow-listed addresses.',
+      403
+    );
+  }
+
+  const nowUtc = nowDate.toISOString();
+  const id = `ct-${crypto.randomBytes(8).toString('hex')}`;
+  const isLive = config.deliveryMode === 'live';
+
+  if (isLive) {
+    const code = generateVerificationCode();
+    const expiresUtc = new Date(nowDate.getTime() + 15 * 60 * 1000).toISOString();
+
+    await sendVerificationEmail({
+      config,
+      destination: email,
+      displayName,
+      code,
+      fetchImpl
+    });
+
+    db.prepare(`
+      INSERT INTO standby_contacts (
+        id, owner_user_id, display_name, channel, destination,
+        is_verified, is_demo_allowlisted, verification_code_hash,
+        verification_expires_at_utc, created_at_utc
+      ) VALUES (?, ?, ?, 'email', ?, 0, 0, ?, ?, ?)
+    `).run(id, userId, displayName, email, hashVerificationCode(code), expiresUtc, nowUtc);
+
+    return {
+      contact: listContactsForUser(db, userId).find((c) => c.id === id),
+      verificationRequired: true,
+      message: 'We sent a 6-digit confirmation code to their email. Enter it to verify before arming Standby.'
+    };
+  }
+
+  // Simulated demo mode: save immediately as a simulated_inbox contact so the user can test with their own recipient details
+  db.prepare(`
+    INSERT INTO standby_contacts (
+      id, owner_user_id, display_name, channel, destination,
+      is_verified, is_demo_allowlisted, verified_at_utc, created_at_utc
+    ) VALUES (?, ?, ?, 'simulated_inbox', ?, 1, 1, ?, ?)
+  `).run(id, userId, displayName, email, nowUtc, nowUtc);
+
+  return {
+    contact: listContactsForUser(db, userId).find((c) => c.id === id),
+    verificationRequired: false,
+    message: 'Contact saved for demo Simulated Inbox. Configure RESEND_API_KEY and RESEND_FROM_EMAIL on the server to send real emails.'
+  };
+}
+
+export function verifyStandbyContact(db, userId, contactId, code, nowDate = new Date()) {
+  const row = db
+    .prepare('SELECT * FROM standby_contacts WHERE id = ? AND owner_user_id = ?')
+    .get(contactId, userId);
+  if (!row) {
+    throw new StandbyError('NOT_FOUND', 'Trusted contact not found.', 404);
+  }
+  if (row.is_verified) {
+    return listContactsForUser(db, userId).find((c) => c.id === contactId);
+  }
+
+  const trimmed = String(code || '').trim();
+  if (!/^\d{6}$/.test(trimmed)) {
+    throw new StandbyError('INVALID_CODE', 'Enter the 6-digit verification code.');
+  }
+
+  const expiresMs = Date.parse(row.verification_expires_at_utc || '');
+  if (!Number.isFinite(expiresMs) || expiresMs <= nowDate.getTime()) {
+    throw new StandbyError('CODE_EXPIRED', 'That code expired. Tap "Resend code" to send a new one.', 410);
+  }
+
+  const expected = Buffer.from(row.verification_code_hash || '', 'utf8');
+  const actual = Buffer.from(hashVerificationCode(trimmed), 'utf8');
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+    throw new StandbyError('WRONG_CODE', 'That verification code does not match.', 400);
+  }
+
+  const nowUtc = nowDate.toISOString();
+  db.prepare(`
+    UPDATE standby_contacts
+    SET is_verified = 1,
+        verified_at_utc = ?,
+        verification_code_hash = NULL,
+        verification_expires_at_utc = NULL
+    WHERE id = ? AND owner_user_id = ?
+  `).run(nowUtc, contactId, userId);
+
+  return listContactsForUser(db, userId).find((c) => c.id === contactId);
+}
+
+export async function resendContactVerificationCode(
+  db,
+  config,
+  userId,
+  contactId,
+  { nowDate = new Date(), fetchImpl = fetch } = {}
+) {
+  const row = db
+    .prepare('SELECT * FROM standby_contacts WHERE id = ? AND owner_user_id = ?')
+    .get(contactId, userId);
+  if (!row) {
+    throw new StandbyError('NOT_FOUND', 'Trusted contact not found.', 404);
+  }
+  if (row.is_verified) {
+    throw new StandbyError('ALREADY_VERIFIED', 'This contact is already verified.', 409);
+  }
+  if (config.deliveryMode !== 'live') {
+    throw new StandbyError('EMAIL_NOT_CONFIGURED', 'Live email is not configured on this server.', 400);
+  }
+
+  const code = generateVerificationCode();
+  const expiresUtc = new Date(nowDate.getTime() + 15 * 60 * 1000).toISOString();
+
+  await sendVerificationEmail({
+    config,
+    destination: row.destination,
+    displayName: row.display_name,
+    code,
+    fetchImpl
+  });
+
+  db.prepare(`
+    UPDATE standby_contacts
+    SET verification_code_hash = ?, verification_expires_at_utc = ?
+    WHERE id = ? AND owner_user_id = ?
+  `).run(hashVerificationCode(code), expiresUtc, contactId, userId);
+
+  return { ok: true, message: 'A new 6-digit verification code was sent.' };
+}
+
+export function deleteStandbyContact(db, userId, contactId) {
+  const row = db
+    .prepare('SELECT id FROM standby_contacts WHERE id = ? AND owner_user_id = ?')
+    .get(contactId, userId);
+  if (!row) {
+    throw new StandbyError('NOT_FOUND', 'Trusted contact not found.', 404);
+  }
+
+  const activeUsing = db
+    .prepare("SELECT id FROM standby_sessions WHERE owner_user_id = ? AND contact_id = ? AND state = 'ACTIVE' LIMIT 1")
+    .get(userId, contactId);
+  if (activeUsing) {
+    throw new StandbyError(
+      'CONTACT_IN_USE',
+      'End or check in from the active Standby session before removing this contact.',
+      409
+    );
+  }
+
+  // Keep session records intact even if the contact is later removed from the saved list
+  db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    db.prepare('DELETE FROM standby_contacts WHERE id = ? AND owner_user_id = ?').run(contactId, userId);
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+  return { deleted: true, id: contactId };
 }
 
 export function getStandbyBootstrap(db, config, userId, nowDate = new Date()) {
@@ -157,16 +370,16 @@ export function getStandbyBootstrap(db, config, userId, nowDate = new Date()) {
     )
     .get(userId);
 
-  const latestRow =
-    activeRow ||
-    db
-      .prepare(
-        `SELECT * FROM standby_sessions
-         WHERE owner_user_id = ?
-         ORDER BY created_at_utc DESC
-         LIMIT 1`
-      )
-      .get(userId);
+  const historyRows = db
+    .prepare(
+      `SELECT * FROM standby_sessions
+       WHERE owner_user_id = ? AND state != 'ACTIVE'
+       ORDER BY created_at_utc DESC
+       LIMIT 10`
+    )
+    .all(userId);
+
+  const latestRow = activeRow || historyRows[0] || null;
 
   return {
     serverTimeUtc: nowDate.toISOString(),
@@ -181,7 +394,8 @@ export function getStandbyBootstrap(db, config, userId, nowDate = new Date()) {
     retentionDays: config.retentionDays,
     presets: NEXT_STEP_PRESETS,
     contacts: listContactsForUser(db, userId),
-    session: formatSessionRow(latestRow, config)
+    session: formatSessionRow(latestRow, config),
+    history: historyRows.map((r) => formatSessionRow(r, config))
   };
 }
 
@@ -600,12 +814,15 @@ export async function processOutboxBatch(
           SET delivery_state = ?,
               delivery_channel = ?,
               delivery_mode = ?,
+              delivery_error = NULL,
+              provider_accepted_at_utc = COALESCE(provider_accepted_at_utc, ?),
               updated_at_utc = ?
           WHERE id = ? AND delivery_state != 'ACKNOWLEDGED_BY_CONTACT'
         `).run(
           outcome.deliveryState,
           claimedRow.channel,
           claimedRow.delivery_mode,
+          nowUtc,
           nowUtc,
           claimedRow.session_id
         );
@@ -638,9 +855,10 @@ export async function processOutboxBatch(
           db.prepare(`
             UPDATE standby_sessions
             SET delivery_state = 'DELIVERY_FAILED',
+                delivery_error = ?,
                 updated_at_utc = ?
             WHERE id = ? AND delivery_state != 'ACKNOWLEDGED_BY_CONTACT'
-          `).run(nowUtc, claimedRow.session_id);
+          `).run(safeError, nowUtc, claimedRow.session_id);
         }
         db.exec('COMMIT;');
       } catch (dbErr) {

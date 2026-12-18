@@ -9,6 +9,10 @@ import {
   createStandbySession,
   checkInStandbySession,
   endStandbySession,
+  createStandbyContact,
+  verifyStandbyContact,
+  deleteStandbyContact,
+  getStandbyBootstrap,
   enqueueOverdueSessions,
   processOutboxBatch,
   runStandbyWorkerTick,
@@ -39,10 +43,10 @@ function makeTestEnv() {
 test('migrations are reversible (up -> down -> up)', () => {
   const db = openStandbyDb(':memory:');
   const applied = runMigrationsUp(db);
-  assert.deepEqual(applied, ['001_initial_standby']);
+  assert.deepEqual(applied, ['001_initial_standby', '002_contact_verification_and_history']);
 
   const reverted = runMigrationsDown(db);
-  assert.deepEqual(reverted, ['001_initial_standby']);
+  assert.deepEqual(reverted, ['002_contact_verification_and_history', '001_initial_standby']);
 
   const tables = db
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'standby_%'")
@@ -50,7 +54,7 @@ test('migrations are reversible (up -> down -> up)', () => {
   assert.equal(tables.length, 0);
 
   const reapplied = runMigrationsUp(db);
-  assert.deepEqual(reapplied, ['001_initial_standby']);
+  assert.deepEqual(reapplied, ['001_initial_standby', '002_contact_verification_and_history']);
   db.close();
 });
 
@@ -416,4 +420,79 @@ test('full HTTP end-to-end Standby flow (arm -> expire -> inbox -> GET -> POST a
     await app.stop();
     db.close();
   }
+});
+
+test('real contact CRUD, email verification code, per-user isolation, and history', async () => {
+  const db = openStandbyDb(':memory:');
+  runMigrationsUp(db);
+  const sentEmails = [];
+  const fakeFetch = async (_url, opts) => {
+    sentEmails.push(JSON.parse(opts.body));
+    return new Response(JSON.stringify({ id: 'resend-msg-1' }), { status: 200 });
+  };
+  const liveConfig = loadStandbyConfig({
+    STANDBY_DEMO_MODE: 'false',
+    STANDBY_DELIVERY_MODE: 'resend',
+    RESEND_API_KEY: 're_test_key',
+    RESEND_FROM_EMAIL: 'standby@example.com',
+    STANDBY_MIN_DEADLINE_SECONDS: '60'
+  });
+
+  // User A adds a contact -> triggers verification email with 6-digit code
+  const added = await createStandbyContact(
+    db,
+    liveConfig,
+    'user_a_1234',
+    { displayName: 'Priya', email: 'priya@example.com' },
+    { fetchImpl: fakeFetch }
+  );
+  assert.equal(added.verificationRequired, true);
+  assert.equal(added.contact.isVerified, false);
+  assert.equal(sentEmails.length, 1);
+
+  const codeMatch = sentEmails[0].text.match(/\b(\d{6})\b/);
+  assert.ok(codeMatch, 'verification email should contain a 6-digit code');
+
+  // Cannot arm before verifying contact
+  assert.throws(
+    () =>
+      createStandbySession(db, liveConfig, 'user_a_1234', {
+        contactId: added.contact.id,
+        durationSeconds: 120
+      }),
+    (err) => err instanceof StandbyError && err.code === 'CONTACT_NOT_VERIFIED'
+  );
+
+  // Wrong code rejected, correct code verifies
+  assert.throws(
+    () => verifyStandbyContact(db, 'user_a_1234', added.contact.id, '000000'),
+    (err) => err instanceof StandbyError && err.code === 'WRONG_CODE'
+  );
+  const verified = verifyStandbyContact(db, 'user_a_1234', added.contact.id, codeMatch[1]);
+  assert.equal(verified.isVerified, true);
+
+  // Per-user isolation: User B cannot see User A's contacts
+  const bootB = getStandbyBootstrap(db, liveConfig, 'user_b_5678');
+  assert.equal(bootB.contacts.length, 0);
+
+  // Arm & check in -> appears in history
+  const t0 = new Date('2026-12-19T12:00:00.000Z');
+  const session = createStandbySession(
+    db,
+    liveConfig,
+    'user_a_1234',
+    { contactId: verified.id, durationSeconds: 120 },
+    t0
+  );
+  checkInStandbySession(db, liveConfig, 'user_a_1234', session.id, new Date('2026-12-19T12:00:20.000Z'));
+
+  const bootA = getStandbyBootstrap(db, liveConfig, 'user_a_1234');
+  assert.equal(bootA.history.length, 1);
+  assert.equal(bootA.history[0].state, 'CHECKED_IN');
+
+  // Can delete contact after session is resolved
+  const del = deleteStandbyContact(db, 'user_a_1234', verified.id);
+  assert.equal(del.deleted, true);
+  assert.equal(getStandbyBootstrap(db, liveConfig, 'user_a_1234').contacts.length, 0);
+  db.close();
 });

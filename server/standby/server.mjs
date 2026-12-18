@@ -10,6 +10,10 @@ import {
   createStandbySession,
   checkInStandbySession,
   endStandbySession,
+  createStandbyContact,
+  verifyStandbyContact,
+  resendContactVerificationCode,
+  deleteStandbyContact,
   getRecipientView,
   acknowledgeRecipientLink,
   listSimulatedInbox,
@@ -27,7 +31,7 @@ function sendJson(res, status, data, originHeader, allowedOrigins) {
   const headers = { ...JSON_HEADERS };
   if (originHeader && allowedOrigins.includes(originHeader)) {
     headers['Access-Control-Allow-Origin'] = originHeader;
-    headers['Access-Control-Allow-Methods'] = 'GET,POST,OPTIONS';
+    headers['Access-Control-Allow-Methods'] = 'GET,POST,DELETE,OPTIONS';
     headers['Access-Control-Allow-Headers'] = 'Content-Type,Authorization,X-Standby-User,X-Worker-Secret';
   }
   res.writeHead(status, headers);
@@ -189,6 +193,40 @@ export function createStandbyServer({
       if (method === 'GET' && pathname === '/api/standby/bootstrap') {
         const userId = resolveUserId(req, config);
         sendJson(res, 200, getStandbyBootstrap(database, config, userId), origin, config.allowedOrigins);
+        return;
+      }
+
+      // Trusted contact management (per-user isolated)
+      if (method === 'POST' && pathname === '/api/standby/contacts') {
+        const userId = resolveUserId(req, config);
+        const body = await readJsonBody(req);
+        const result = await createStandbyContact(database, config, userId, body);
+        sendJson(res, 201, result, origin, config.allowedOrigins);
+        return;
+      }
+
+      const verifyMatch = pathname.match(/^\/api\/standby\/contacts\/(ct-[a-f0-9]+)\/verify$/);
+      if (method === 'POST' && verifyMatch) {
+        const userId = resolveUserId(req, config);
+        const body = await readJsonBody(req);
+        const contact = verifyStandbyContact(database, userId, verifyMatch[1], body?.code);
+        sendJson(res, 200, { contact }, origin, config.allowedOrigins);
+        return;
+      }
+
+      const resendMatch = pathname.match(/^\/api\/standby\/contacts\/(ct-[a-f0-9]+)\/resend-code$/);
+      if (method === 'POST' && resendMatch) {
+        const userId = resolveUserId(req, config);
+        const result = await resendContactVerificationCode(database, config, userId, resendMatch[1]);
+        sendJson(res, 200, result, origin, config.allowedOrigins);
+        return;
+      }
+
+      const deleteContactMatch = pathname.match(/^\/api\/standby\/contacts\/((?:ct-[a-f0-9]+)|(?:demo-contact-[a-z0-9-]+))$/);
+      if (method === 'DELETE' && deleteContactMatch) {
+        const userId = resolveUserId(req, config);
+        const result = deleteStandbyContact(database, userId, deleteContactMatch[1]);
+        sendJson(res, 200, result, origin, config.allowedOrigins);
         return;
       }
 
