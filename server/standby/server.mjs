@@ -292,6 +292,16 @@ export function createStandbyServer({
         sendJson(res, err.status, { error: err.code, message: err.message }, origin, config.allowedOrigins);
         return;
       }
+      if (err && typeof err.code === 'string' && err.code === 'PROVIDER_REJECTED') {
+        sendJson(
+          res,
+          err.status || 502,
+          { error: err.code, message: String(err.message || 'Messaging provider rejected request.') },
+          origin,
+          config.allowedOrigins
+        );
+        return;
+      }
       // Minimal safe logging — never log URL tokens, request bodies, coordinates, or contact info
       console.error(JSON.stringify({ event: 'standby_http_error', method, status: 500 }));
       sendJson(

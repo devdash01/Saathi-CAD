@@ -141,8 +141,14 @@ export async function sendTwilioMessage({
   });
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    const err = new Error(`Twilio ${channel.toUpperCase()} rejected (${res.status}): ${errText.slice(0, 180)}`);
+    const errJson = await res.json().catch(() => null);
+    const errCode = errJson?.code ? ` [Twilio ${errJson.code}]` : '';
+    const errMsg = errJson?.message
+      ? String(errJson.message).slice(0, 180)
+      : `HTTP ${res.status}`;
+    const err = new Error(`Twilio ${channel.toUpperCase()} rejected${errCode}: ${errMsg}`);
+    err.status = 502;
+    err.code = 'PROVIDER_REJECTED';
     err.nonRetryable = res.status >= 400 && res.status < 500 && res.status !== 429;
     throw err;
   }
