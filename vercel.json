@@ -24,6 +24,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/standby/(.*)",
+      "destination": "https://saathi-standby-api.onrender.com/api/standby/$1"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
