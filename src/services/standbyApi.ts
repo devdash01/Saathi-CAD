@@ -134,7 +134,9 @@ export const standbyApi = {
 
   addContact(input: {
     displayName: string;
-    email: string;
+    phone?: string;
+    email?: string;
+    channel: 'sms' | 'whatsapp' | 'email';
   }): Promise<{ contact: StandbyContact; verificationRequired: boolean; message: string }> {
     return requestJson('/api/standby/contacts', {
       method: 'POST',

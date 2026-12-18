@@ -43,10 +43,18 @@ function makeTestEnv() {
 test('migrations are reversible (up -> down -> up)', () => {
   const db = openStandbyDb(':memory:');
   const applied = runMigrationsUp(db);
-  assert.deepEqual(applied, ['001_initial_standby', '002_contact_verification_and_history']);
+  assert.deepEqual(applied, [
+    '001_initial_standby',
+    '002_contact_verification_and_history',
+    '003_sms_whatsapp_channels'
+  ]);
 
   const reverted = runMigrationsDown(db);
-  assert.deepEqual(reverted, ['002_contact_verification_and_history', '001_initial_standby']);
+  assert.deepEqual(reverted, [
+    '003_sms_whatsapp_channels',
+    '002_contact_verification_and_history',
+    '001_initial_standby'
+  ]);
 
   const tables = db
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'standby_%'")
@@ -54,7 +62,11 @@ test('migrations are reversible (up -> down -> up)', () => {
   assert.equal(tables.length, 0);
 
   const reapplied = runMigrationsUp(db);
-  assert.deepEqual(reapplied, ['001_initial_standby', '002_contact_verification_and_history']);
+  assert.deepEqual(reapplied, [
+    '001_initial_standby',
+    '002_contact_verification_and_history',
+    '003_sms_whatsapp_channels'
+  ]);
   db.close();
 });
 
@@ -438,12 +450,12 @@ test('real contact CRUD, email verification code, per-user isolation, and histor
     STANDBY_MIN_DEADLINE_SECONDS: '60'
   });
 
-  // User A adds a contact -> triggers verification email with 6-digit code
+  // User A adds an email contact -> triggers verification email with 6-digit code
   const added = await createStandbyContact(
     db,
     liveConfig,
     'user_a_1234',
-    { displayName: 'Priya', email: 'priya@example.com' },
+    { displayName: 'Priya', email: 'priya@example.com', channel: 'email' },
     { fetchImpl: fakeFetch }
   );
   assert.equal(added.verificationRequired, true);
@@ -494,5 +506,74 @@ test('real contact CRUD, email verification code, per-user isolation, and histor
   const del = deleteStandbyContact(db, 'user_a_1234', verified.id);
   assert.equal(del.deleted, true);
   assert.equal(getStandbyBootstrap(db, liveConfig, 'user_a_1234').contacts.length, 0);
+  db.close();
+});
+
+test('Twilio SMS and WhatsApp verification and missed alert delivery', async () => {
+  const db = openStandbyDb(':memory:');
+  runMigrationsUp(db);
+  const calls = [];
+  const fakeTwilioFetch = async (url, opts) => {
+    const params = new URLSearchParams(opts.body);
+    calls.push({ url, to: params.get('To'), from: params.get('From'), body: params.get('Body') });
+    return new Response(JSON.stringify({ sid: `SM_test_${calls.length}` }), { status: 201 });
+  };
+  const twilioConfig = loadStandbyConfig({
+    STANDBY_DEMO_MODE: 'false',
+    STANDBY_DELIVERY_MODE: 'twilio',
+    TWILIO_ACCOUNT_SID: 'ACtest123',
+    TWILIO_AUTH_TOKEN: 'auth_token_test',
+    TWILIO_SMS_FROM: '+15550001111',
+    TWILIO_WHATSAPP_FROM: 'whatsapp:+14155238886',
+    STANDBY_PUBLIC_BASE_URL: 'https://saathi-tawny-theta.vercel.app',
+    STANDBY_MIN_DEADLINE_SECONDS: '60'
+  });
+
+  // Add WhatsApp contact with 10-digit Indian phone number (auto-normalized to +91)
+  const waAdded = await createStandbyContact(
+    db,
+    twilioConfig,
+    'user_wa_1234',
+    { displayName: 'Asha', phone: '9876543210', channel: 'whatsapp' },
+    { fetchImpl: fakeTwilioFetch }
+  );
+  assert.equal(waAdded.verificationRequired, true);
+  assert.equal(calls[0].to, 'whatsapp:+919876543210');
+  assert.equal(calls[0].from, 'whatsapp:+14155238886');
+  const waCode = calls[0].body.match(/\b(\d{6})\b/)[1];
+  verifyStandbyContact(db, 'user_wa_1234', waAdded.contact.id, waCode);
+
+  const t0 = new Date('2026-12-19T12:00:00.000Z');
+  const session = createStandbySession(
+    db,
+    twilioConfig,
+    'user_wa_1234',
+    { contactId: waAdded.contact.id, durationSeconds: 60 },
+    t0
+  );
+
+  // Worker fires after deadline -> sends privacy-safe WhatsApp alert with recipient link
+  await runStandbyWorkerTick(db, twilioConfig, {
+    nowDate: new Date('2026-12-19T12:02:00.000Z'),
+    fetchImpl: fakeTwilioFetch
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].to, 'whatsapp:+919876543210');
+  assert.ok(calls[1].body.includes('https://saathi-tawny-theta.vercel.app/standby/r/'));
+  const refreshed = getSessionByIdForUser(db, twilioConfig, 'user_wa_1234', session.id);
+  assert.equal(refreshed.delivery.state, 'ACCEPTED_BY_PROVIDER');
+  assert.equal(refreshed.delivery.channel, 'whatsapp');
+
+  // Also verify SMS channel works
+  const smsAdded = await createStandbyContact(
+    db,
+    twilioConfig,
+    'user_sms_1234',
+    { displayName: 'Riya', phone: '+919988776655', channel: 'sms' },
+    { fetchImpl: fakeTwilioFetch }
+  );
+  assert.equal(calls[2].to, '+919988776655');
+  assert.equal(calls[2].from, '+15550001111');
+  assert.equal(smsAdded.contact.channel, 'sms');
   db.close();
 });

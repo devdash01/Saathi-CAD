@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
-import { deliverOutboxItem, maskDestination, sendVerificationEmail } from './delivery.mjs';
+import {
+  deliverOutboxItem,
+  maskDestination,
+  normalizePhoneE164,
+  sendVerificationMessage
+} from './delivery.mjs';
 
 export const NEXT_STEP_PRESETS = [
   {
@@ -170,13 +175,31 @@ export async function createStandbyContact(
   { nowDate = new Date(), fetchImpl = fetch } = {}
 ) {
   const displayName = String(input?.displayName || '').trim().slice(0, 80);
-  const email = String(input?.email || '').trim().toLowerCase();
+  const requestedChannel = String(input?.channel || 'whatsapp').trim().toLowerCase();
+  const channel = ['sms', 'whatsapp', 'email'].includes(requestedChannel)
+    ? requestedChannel
+    : 'whatsapp';
 
   if (displayName.length < 2) {
     throw new StandbyError('INVALID_NAME', 'Enter a name for your trusted contact (at least 2 characters).');
   }
-  if (!isValidEmail(email)) {
-    throw new StandbyError('INVALID_EMAIL', 'Enter a valid email address for your trusted contact.');
+
+  let destination = '';
+  if (channel === 'sms' || channel === 'whatsapp') {
+    const normalized = normalizePhoneE164(input?.phone || input?.destination || '');
+    if (!normalized) {
+      throw new StandbyError(
+        'INVALID_PHONE',
+        'Enter a valid phone number (e.g. 9876543210 or +919876543210).'
+      );
+    }
+    destination = normalized;
+  } else {
+    const email = String(input?.email || input?.destination || '').trim().toLowerCase();
+    if (!isValidEmail(email)) {
+      throw new StandbyError('INVALID_EMAIL', 'Enter a valid email address for your trusted contact.');
+    }
+    destination = email;
   }
 
   const countRow = db
@@ -187,35 +210,39 @@ export async function createStandbyContact(
   }
 
   const duplicate = db
-    .prepare('SELECT id FROM standby_contacts WHERE owner_user_id = ? AND lower(destination) = ? LIMIT 1')
-    .get(userId, email);
+    .prepare(
+      'SELECT id FROM standby_contacts WHERE owner_user_id = ? AND lower(destination) = ? AND channel = ? LIMIT 1'
+    )
+    .get(userId, destination.toLowerCase(), channel);
   if (duplicate) {
-    throw new StandbyError('DUPLICATE_CONTACT', 'A contact with this email is already saved.', 409);
+    throw new StandbyError('DUPLICATE_CONTACT', 'This contact and channel are already saved.', 409);
   }
 
+  const isChannelLive = Boolean(config.deliveryMode === 'live' && config.availableChannels?.[channel]);
+
   if (
-    config.deliveryMode === 'live' &&
+    isChannelLive &&
     config.allowedRecipients.length > 0 &&
-    !config.allowedRecipients.includes(email)
+    !config.allowedRecipients.includes(destination.toLowerCase())
   ) {
     throw new StandbyError(
       'RECIPIENT_NOT_ALLOWED',
-      'This server restricts email delivery to allow-listed addresses.',
+      'This server restricts delivery to allow-listed recipients.',
       403
     );
   }
 
   const nowUtc = nowDate.toISOString();
   const id = `ct-${crypto.randomBytes(8).toString('hex')}`;
-  const isLive = config.deliveryMode === 'live';
 
-  if (isLive) {
+  if (isChannelLive) {
     const code = generateVerificationCode();
     const expiresUtc = new Date(nowDate.getTime() + 15 * 60 * 1000).toISOString();
 
-    await sendVerificationEmail({
+    await sendVerificationMessage({
       config,
-      destination: email,
+      channel,
+      destination,
       displayName,
       code,
       fetchImpl
@@ -226,28 +253,36 @@ export async function createStandbyContact(
         id, owner_user_id, display_name, channel, destination,
         is_verified, is_demo_allowlisted, verification_code_hash,
         verification_expires_at_utc, created_at_utc
-      ) VALUES (?, ?, ?, 'email', ?, 0, 0, ?, ?, ?)
-    `).run(id, userId, displayName, email, hashVerificationCode(code), expiresUtc, nowUtc);
+      ) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+    `).run(id, userId, displayName, channel, destination, hashVerificationCode(code), expiresUtc, nowUtc);
 
+    const chLabel = channel === 'whatsapp' ? 'WhatsApp' : channel === 'sms' ? 'SMS' : 'email';
     return {
       contact: listContactsForUser(db, userId).find((c) => c.id === id),
       verificationRequired: true,
-      message: 'We sent a 6-digit confirmation code to their email. Enter it to verify before arming Standby.'
+      message: `We sent a 6-digit consent code via ${chLabel}. Enter it to verify before arming Standby.`
     };
   }
 
-  // Simulated demo mode: save immediately as a simulated_inbox contact so the user can test with their own recipient details
+  // Simulated demo mode: keep chosen phone/channel label transparently while routing to Simulated Inbox
   db.prepare(`
     INSERT INTO standby_contacts (
       id, owner_user_id, display_name, channel, destination,
       is_verified, is_demo_allowlisted, verified_at_utc, created_at_utc
     ) VALUES (?, ?, ?, 'simulated_inbox', ?, 1, 1, ?, ?)
-  `).run(id, userId, displayName, email, nowUtc, nowUtc);
+  `).run(id, userId, displayName, destination, nowUtc, nowUtc);
+
+  const missingVars =
+    channel === 'whatsapp'
+      ? 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_WHATSAPP_FROM'
+      : channel === 'sms'
+      ? 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_SMS_FROM'
+      : 'RESEND_API_KEY and RESEND_FROM_EMAIL';
 
   return {
     contact: listContactsForUser(db, userId).find((c) => c.id === id),
     verificationRequired: false,
-    message: 'Contact saved for demo Simulated Inbox. Configure RESEND_API_KEY and RESEND_FROM_EMAIL on the server to send real emails.'
+    message: `Saved for demo Simulated Inbox. To send real ${channel.toUpperCase()} messages, add ${missingVars} on the server.`
   };
 }
 
@@ -307,15 +342,16 @@ export async function resendContactVerificationCode(
   if (row.is_verified) {
     throw new StandbyError('ALREADY_VERIFIED', 'This contact is already verified.', 409);
   }
-  if (config.deliveryMode !== 'live') {
-    throw new StandbyError('EMAIL_NOT_CONFIGURED', 'Live email is not configured on this server.', 400);
+  if (config.deliveryMode !== 'live' || !config.availableChannels?.[row.channel]) {
+    throw new StandbyError('CHANNEL_NOT_CONFIGURED', 'This live messaging channel is not configured on the server.', 400);
   }
 
   const code = generateVerificationCode();
   const expiresUtc = new Date(nowDate.getTime() + 15 * 60 * 1000).toISOString();
 
-  await sendVerificationEmail({
+  await sendVerificationMessage({
     config,
+    channel: row.channel,
     destination: row.destination,
     displayName: row.display_name,
     code,
@@ -386,6 +422,7 @@ export function getStandbyBootstrap(db, config, userId, nowDate = new Date()) {
     demoMode: config.demoMode,
     deliveryMode: config.deliveryMode,
     deliveryReason: config.deliveryReason,
+    availableChannels: config.availableChannels,
     schedulerConfigured: true,
     workerIntervalMs: config.workerIntervalMs,
     minDeadlineSeconds: config.minDeadlineSeconds,
@@ -504,9 +541,12 @@ export function createStandbySession(db, config, userId, input, nowDate = new Da
   }
 
   const sessionId = `stby-${crypto.randomBytes(8).toString('hex')}`;
-  const effectiveChannel =
-    config.deliveryMode === 'live' && contact.channel === 'email' ? 'email' : 'simulated_inbox';
-  const effectiveMode = effectiveChannel === 'email' ? 'live' : 'simulated';
+  const isContactChannelLive =
+    config.deliveryMode === 'live' &&
+    ['sms', 'whatsapp', 'email'].includes(contact.channel) &&
+    Boolean(config.availableChannels?.[contact.channel]);
+  const effectiveChannel = isContactChannelLive ? contact.channel : 'simulated_inbox';
+  const effectiveMode = isContactChannelLive ? 'live' : 'simulated';
 
   db.exec('BEGIN IMMEDIATE;');
   try {
@@ -684,15 +724,18 @@ export function enqueueOverdueSessions(db, config, nowDate = new Date()) {
       }
 
       const session = db.prepare('SELECT * FROM standby_sessions WHERE id = ?').get(id);
-      const channel = session.contact_channel === 'email' && config.deliveryMode === 'live'
-        ? 'email'
-        : 'simulated_inbox';
-      const deliveryMode = channel === 'email' ? 'live' : 'simulated';
+      const isLiveChannel =
+        config.deliveryMode === 'live' &&
+        ['sms', 'whatsapp', 'email'].includes(session.contact_channel) &&
+        Boolean(config.availableChannels?.[session.contact_channel]);
+      const channel = isLiveChannel ? session.contact_channel : 'simulated_inbox';
+      const deliveryMode = isLiveChannel ? 'live' : 'simulated';
 
       const payloadJson = JSON.stringify({
         sessionId: session.id,
         recipientName: session.contact_display_name,
         destination: session.contact_destination,
+        preferredChannel: session.contact_channel,
         recipientPath
       });
 

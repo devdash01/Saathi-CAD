@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 /**
- * Masks an email or phone destination so raw PII is never exposed in logs or inbox lists.
+ * Masks a phone number or email so raw PII is never exposed in logs or inbox lists.
  */
 export function maskDestination(destination = '') {
   const s = String(destination).trim();
@@ -11,8 +11,24 @@ export function maskDestination(destination = '') {
     const visible = local.slice(0, 2);
     return `${visible}***@${domain}`;
   }
-  if (s.length <= 4) return '****';
-  return `${s.slice(0, 2)}***${s.slice(-2)}`;
+  const clean = s.replace(/\s+/g, '');
+  if (clean.length <= 5) return '****';
+  return `${clean.slice(0, 3)}***${clean.slice(-3)}`;
+}
+
+/**
+ * Normalizes a phone number to E.164 format.
+ * 10-digit Indian numbers (e.g. 9876543210) automatically get +91 prefix.
+ */
+export function normalizePhoneE164(raw = '') {
+  const stripped = String(raw).trim().replace(/[\s\-()]/g, '');
+  if (!stripped) return '';
+  if (/^\+[1-9]\d{7,14}$/.test(stripped)) return stripped;
+  const digits = stripped.replace(/\D/g, '');
+  if (/^\d{10}$/.test(digits)) return `+91${digits}`;
+  if (/^91\d{10}$/.test(digits)) return `+${digits}`;
+  if (/^[1-9]\d{7,14}$/.test(digits)) return `+${digits}`;
+  return '';
 }
 
 function escapeHtml(str) {
@@ -24,11 +40,17 @@ function escapeHtml(str) {
 }
 
 /**
- * Builds the privacy-safe notification preview (plain text + clean HTML).
+ * Builds the privacy-safe notification preview (SMS/WhatsApp text + Email HTML/text).
  * Keeps private details (exact location, custom note, phone numbers) out of previews.
  */
 export function buildPrivacySafeNotification({ recipientUrl }) {
   const subject = 'Saathi Standby: Check-in missed';
+  const smsBody = [
+    'Saathi Standby: Check-in missed. Safety unknown.',
+    `View instructions & acknowledge: ${recipientUrl}`,
+    'This is not an emergency dispatch.'
+  ].join('\n');
+
   const body = [
     'A Saathi Standby check-in was missed. Safety is unknown.',
     'Open this link to view the instructions they chose to share and acknowledge receipt:',
@@ -54,34 +76,109 @@ export function buildPrivacySafeNotification({ recipientUrl }) {
     </div>
   </div>`.trim();
 
-  return { subject, body, html };
+  return { subject, body, smsBody, html };
+}
+
+function checkAllowList(config, destination) {
+  if (!config.allowedRecipients || config.allowedRecipients.length === 0) return;
+  const destLower = String(destination || '').trim().toLowerCase();
+  if (!config.allowedRecipients.includes(destLower)) {
+    const err = new Error('This recipient is not permitted by STANDBY_ALLOWED_RECIPIENTS.');
+    err.nonRetryable = true;
+    throw err;
+  }
 }
 
 /**
- * Sends a 6-digit verification code email when live email (Resend) is configured.
+ * Sends a real SMS or WhatsApp message via Twilio REST API.
+ * Requires TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_SMS_FROM / TWILIO_WHATSAPP_FROM.
  */
-export async function sendVerificationEmail({
+export async function sendTwilioMessage({
   config,
+  channel,
+  to,
+  body,
+  fetchImpl = fetch
+}) {
+  checkAllowList(config, to);
+
+  const isWhatsapp = channel === 'whatsapp';
+  const rawFrom = isWhatsapp ? config.twilioWhatsappFrom : config.twilioSmsFrom;
+  if (!config.twilioAccountSid || !config.twilioAuthToken || !rawFrom) {
+    const err = new Error(
+      isWhatsapp
+        ? 'Twilio WhatsApp is not configured (missing TWILIO_WHATSAPP_FROM).'
+        : 'Twilio SMS is not configured (missing TWILIO_SMS_FROM).'
+    );
+    err.nonRetryable = true;
+    throw err;
+  }
+
+  const fromValue = isWhatsapp && !rawFrom.startsWith('whatsapp:') ? `whatsapp:${rawFrom}` : rawFrom;
+  const toValue = isWhatsapp && !to.startsWith('whatsapp:') ? `whatsapp:${to}` : to;
+
+  const url = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(
+    config.twilioAccountSid
+  )}/Messages.json`;
+
+  const authHeader = `Basic ${Buffer.from(
+    `${config.twilioAccountSid}:${config.twilioAuthToken}`
+  ).toString('base64')}`;
+
+  const form = new URLSearchParams({
+    From: fromValue,
+    To: toValue,
+    Body: body
+  });
+
+  const res = await fetchImpl(url, {
+    method: 'POST',
+    headers: {
+      Authorization: authHeader,
+      'Content-Type': 'application/x-www-form-urlencoded'
+    },
+    body: form.toString()
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    const err = new Error(`Twilio ${channel.toUpperCase()} rejected (${res.status}): ${errText.slice(0, 180)}`);
+    err.nonRetryable = res.status >= 400 && res.status < 500 && res.status !== 429;
+    throw err;
+  }
+
+  const data = await res.json().catch(() => ({}));
+  return {
+    providerMessageId: data.sid || `twilio-${channel}-${Date.now()}`
+  };
+}
+
+/**
+ * Sends a 6-digit consent verification code via SMS, WhatsApp, or Email.
+ */
+export async function sendVerificationMessage({
+  config,
+  channel,
   destination,
   displayName,
   code,
   fetchImpl = fetch
 }) {
-  const destLower = String(destination || '').trim().toLowerCase();
-  if (config.allowedRecipients.length > 0 && !config.allowedRecipients.includes(destLower)) {
-    const err = new Error('This email address is not permitted by STANDBY_ALLOWED_RECIPIENTS.');
-    err.nonRetryable = true;
-    throw err;
+  const messageText = `Saathi Standby: ${displayName}, someone added you as a trusted check-in contact. Your consent code is ${code}. Ignore if you did not expect this.`;
+
+  if (channel === 'sms' || channel === 'whatsapp') {
+    await sendTwilioMessage({
+      config,
+      channel,
+      to: destination,
+      body: messageText,
+      fetchImpl
+    });
+    return true;
   }
 
-  const subject = 'Confirm you agree to be a Saathi Standby contact';
-  const text = [
-    `Hi ${displayName},`,
-    'Someone added this email address as a trusted contact in Saathi Standby (an opt-in timed check-in).',
-    `If you agree to receive missed check-in alerts, share this verification code with them: ${code}`,
-    'If you did not expect this, ignore this email and no alerts will be sent.'
-  ].join('\n\n');
-
+  // Optional Email fallback (Resend)
+  checkAllowList(config, destination);
   const res = await fetchImpl('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -91,8 +188,8 @@ export async function sendVerificationEmail({
     body: JSON.stringify({
       from: config.resendFromEmail,
       to: [destination],
-      subject,
-      text
+      subject: 'Confirm you agree to be a Saathi Standby contact',
+      text: messageText
     })
   });
 
@@ -105,22 +202,33 @@ export async function sendVerificationEmail({
 }
 
 /**
- * Dispatches one outbox item via either:
- *  - 'simulated_inbox': writes durably into standby_simulated_inbox (demo only, clearly labelled)
- *  - 'email' (Resend API): sends real email using Idempotency-Key
+ * Dispatches one outbox item via:
+ *  - 'sms' / 'whatsapp' (Twilio REST API)
+ *  - 'email' (Resend API with Idempotency-Key)
+ *  - 'simulated_inbox' (durable demo fallback — never reported as real SMS/WhatsApp/email)
  */
 export async function deliverOutboxItem({ db, config, outboxRow, payload, nowUtc, fetchImpl = fetch }) {
   const recipientPath = payload.recipientPath;
   const recipientUrl = `${config.publicBaseUrl}${recipientPath}`;
   const preview = buildPrivacySafeNotification({ recipientUrl });
 
-  if (outboxRow.channel === 'email' && outboxRow.delivery_mode === 'live') {
-    const destLower = String(payload.destination || '').trim().toLowerCase();
-    if (config.allowedRecipients.length > 0 && !config.allowedRecipients.includes(destLower)) {
-      const err = new Error('Recipient is not in STANDBY_ALLOWED_RECIPIENTS allow-list.');
-      err.nonRetryable = true;
-      throw err;
-    }
+  if (outboxRow.delivery_mode === 'live' && (outboxRow.channel === 'sms' || outboxRow.channel === 'whatsapp')) {
+    const outcome = await sendTwilioMessage({
+      config,
+      channel: outboxRow.channel,
+      to: payload.destination,
+      body: preview.smsBody,
+      fetchImpl
+    });
+    return {
+      status: 'ACCEPTED',
+      deliveryState: 'ACCEPTED_BY_PROVIDER',
+      providerMessageId: outcome.providerMessageId
+    };
+  }
+
+  if (outboxRow.delivery_mode === 'live' && outboxRow.channel === 'email') {
+    checkAllowList(config, payload.destination);
 
     const res = await fetchImpl('https://api.resend.com/emails', {
       method: 'POST',
@@ -153,7 +261,7 @@ export async function deliverOutboxItem({ db, config, outboxRow, payload, nowUtc
     };
   }
 
-  // Simulated Inbox (explicit demo fallback — never reported as a real email/SMS delivery)
+  // Simulated Inbox (explicit demo fallback — never reported as real SMS/WhatsApp/email)
   const simId = `sim-${crypto.randomBytes(8).toString('hex')}`;
   db.prepare(`
     INSERT OR IGNORE INTO standby_simulated_inbox (
@@ -166,8 +274,12 @@ export async function deliverOutboxItem({ db, config, outboxRow, payload, nowUtc
     outboxRow.session_id,
     payload.recipientName,
     maskDestination(payload.destination),
-    preview.subject,
-    preview.body,
+    payload.preferredChannel === 'sms'
+      ? 'Saathi Standby (Simulated SMS)'
+      : payload.preferredChannel === 'whatsapp'
+      ? 'Saathi Standby (Simulated WhatsApp)'
+      : preview.subject,
+    preview.smsBody,
     recipientPath,
     nowUtc
   );

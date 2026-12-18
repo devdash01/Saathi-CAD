@@ -8,7 +8,7 @@ import {
   UserPlus,
   Trash2,
   CheckCircle2,
-  Mail
+  MessageSquare
 } from 'lucide-react';
 import { deviceLocationService } from '../../services/deviceLocationService';
 import {
@@ -72,10 +72,11 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
     return firstVerified?.id || contacts[0]?.id || '';
   });
 
-  // Inline add-contact & verification state
+  // Inline add-contact & verification state (WhatsApp / SMS preferred)
   const [showAddForm, setShowAddForm] = useState<boolean>(contacts.length === 0);
   const [newName, setNewName] = useState('');
-  const [newEmail, setNewEmail] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newChannel, setNewChannel] = useState<'whatsapp' | 'sms'>('whatsapp');
   const [contactBusy, setContactBusy] = useState(false);
   const [contactNotice, setContactNotice] = useState<string | null>(null);
   const [contactError, setContactError] = useState<string | null>(null);
@@ -129,10 +130,11 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
     try {
       const res = await standbyApi.addContact({
         displayName: newName.trim(),
-        email: newEmail.trim()
+        phone: newPhone.trim(),
+        channel: newChannel
       });
       setNewName('');
-      setNewEmail('');
+      setNewPhone('');
       setContactNotice(res.message);
       setContactId(res.contact.id);
       if (res.verificationRequired) {
@@ -290,8 +292,14 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
         </div>
         {bootstrap.deliveryMode === 'live' ? (
           <span className="stby-badge stby-badge-done">
-            <Mail size={11} aria-hidden="true" />
-            Email live
+            <MessageSquare size={11} aria-hidden="true" />
+            {bootstrap.availableChannels?.whatsapp && bootstrap.availableChannels?.sms
+              ? 'WhatsApp & SMS live'
+              : bootstrap.availableChannels?.whatsapp
+              ? 'WhatsApp live'
+              : bootstrap.availableChannels?.sms
+              ? 'SMS live'
+              : 'Live'}
           </span>
         ) : (
           <span className="stby-badge stby-badge-sim">Simulated inbox</span>
@@ -307,8 +315,8 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
           <ShieldCheck size={17} aria-hidden="true" />
           <div>
             {bootstrap.deliveryMode === 'live'
-              ? 'Real email delivery is active. Alerts send only if you start Standby and miss the deadline.'
-              : 'Demo inbox mode: add any recipient below to test the full flow. Set RESEND_API_KEY and RESEND_FROM_EMAIL on the server to send real emails.'}
+              ? `${bootstrap.deliveryReason} Alerts send only if you start Standby and miss the deadline.`
+              : 'Demo inbox mode: add a phone number below to test the flow. Add Twilio credentials on Render to send real SMS & WhatsApp messages.'}
           </div>
         </div>
 
@@ -373,23 +381,49 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
                 />
               </div>
               <div className="stby-field">
-                <label htmlFor="stby-new-email" className="stby-label">
-                  Email address
+                <label htmlFor="stby-new-phone" className="stby-label">
+                  Mobile number (WhatsApp / SMS)
                 </label>
                 <input
-                  id="stby-new-email"
-                  type="email"
+                  id="stby-new-phone"
+                  type="tel"
+                  inputMode="tel"
                   className="stby-input"
-                  placeholder="e.g. priya@example.com"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  maxLength={200}
+                  placeholder="e.g. 9876543210 or +919876543210"
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  maxLength={20}
                 />
               </div>
+              <div className="stby-field">
+                <span className="stby-label">Preferred alert channel</span>
+                <div className="stby-chip-grid" role="group" aria-label="Alert channel">
+                  <button
+                    type="button"
+                    className={`stby-chip ${newChannel === 'whatsapp' ? 'selected' : ''}`}
+                    onClick={() => setNewChannel('whatsapp')}
+                    aria-pressed={newChannel === 'whatsapp'}
+                  >
+                    <span>WhatsApp</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`stby-chip ${newChannel === 'sms' ? 'selected' : ''}`}
+                    onClick={() => setNewChannel('sms')}
+                    aria-pressed={newChannel === 'sms'}
+                  >
+                    <span>SMS</span>
+                  </button>
+                </div>
+              </div>
               <div className="stby-caption">
-                {bootstrap.deliveryMode === 'live'
-                  ? 'We will email a 6-digit code so they confirm consent before receiving alerts.'
-                  : 'Saved privately to your device profile for testing. No real email is sent until Resend credentials are configured.'}
+                {bootstrap.availableChannels?.[newChannel]
+                  ? `We will send a 6-digit consent code via ${
+                      newChannel === 'whatsapp' ? 'WhatsApp' : 'SMS'
+                    } before arming Standby.`
+                  : `Saved for testing in Simulated Inbox. Add Twilio ${
+                      newChannel === 'whatsapp' ? 'WhatsApp' : 'SMS'
+                    } credentials on Render to send real messages.`}
               </div>
               <div className="stby-inline-actions">
                 <button
@@ -408,7 +442,7 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
                   className="stby-btn-primary"
                   style={{ minHeight: 44 }}
                   onClick={handleAddContact}
-                  disabled={contactBusy || newName.trim().length < 2 || !newEmail.includes('@')}
+                  disabled={contactBusy || newName.trim().length < 2 || newPhone.replace(/\D/g, '').length < 8}
                 >
                   {contactBusy ? 'Saving…' : 'Save contact'}
                 </button>
@@ -419,7 +453,7 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
           {contacts.length === 0 ? (
             <div className="stby-card-muted">
               <div className="stby-caption">
-                No trusted contact added yet. Add someone’s name and email above to set up Standby.
+                No trusted contact added yet. Add someone’s name and mobile number above to set up Standby.
               </div>
             </div>
           ) : (
@@ -445,7 +479,13 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
                           <div style={{ marginTop: 3 }}>
                             {c.isVerified ? (
                               <span className="stby-badge stby-badge-done">
-                                {c.channel === 'email' ? 'Verified email' : 'Ready (demo inbox)'}
+                                {c.channel === 'whatsapp'
+                                  ? 'Verified WhatsApp'
+                                  : c.channel === 'sms'
+                                  ? 'Verified SMS'
+                                  : c.channel === 'email'
+                                  ? 'Verified email'
+                                  : 'Ready (demo inbox)'}
                               </span>
                             ) : (
                               <span className="stby-badge stby-badge-missed">

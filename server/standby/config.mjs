@@ -25,36 +25,55 @@ export function loadStandbyConfig(env = process.env) {
   const maxDeadlineHours = Math.max(1, Number(env.STANDBY_MAX_DEADLINE_HOURS || 24));
   const maxOutboxAttempts = Math.max(1, Number(env.STANDBY_MAX_OUTBOX_ATTEMPTS || 5));
 
+  // Optional real SMS / WhatsApp delivery via Twilio REST API
+  const twilioAccountSid = (env.TWILIO_ACCOUNT_SID || '').trim();
+  const twilioAuthToken = (env.TWILIO_AUTH_TOKEN || '').trim();
+  const twilioSmsFrom = (env.TWILIO_SMS_FROM || '').trim();
+  const twilioWhatsappFrom = (env.TWILIO_WHATSAPP_FROM || '').trim();
+  const hasTwilioAuth = Boolean(twilioAccountSid && twilioAuthToken);
+  const hasLiveSms = Boolean(hasTwilioAuth && twilioSmsFrom);
+  const hasLiveWhatsapp = Boolean(hasTwilioAuth && twilioWhatsappFrom);
+
   // Optional real delivery via Resend HTTP API (supports Idempotency-Key header)
   const resendApiKey = (env.RESEND_API_KEY || '').trim();
   const resendFromEmail = (env.RESEND_FROM_EMAIL || '').trim();
+  const hasLiveEmail = Boolean(resendApiKey && resendFromEmail);
+
   const allowedRecipients = (env.STANDBY_ALLOWED_RECIPIENTS || '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
   const requestedDeliveryMode = (env.STANDBY_DELIVERY_MODE || 'auto').toLowerCase();
-  const hasLiveEmailConfig = Boolean(resendApiKey && resendFromEmail);
+  const hasAnyLiveChannel = hasLiveSms || hasLiveWhatsapp || hasLiveEmail;
+
+  const enabledNames = [
+    hasLiveWhatsapp ? 'WhatsApp' : null,
+    hasLiveSms ? 'SMS' : null,
+    hasLiveEmail ? 'Email' : null
+  ].filter(Boolean);
 
   let deliveryMode = 'simulated';
-  let deliveryReason = 'Real email is not configured yet (missing RESEND_API_KEY and RESEND_FROM_EMAIL). Using demo simulated inbox.';
+  let deliveryReason =
+    'No messaging provider credentials configured yet (set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_SMS_FROM / TWILIO_WHATSAPP_FROM for real SMS & WhatsApp). Using demo simulated inbox.';
 
-  if (requestedDeliveryMode === 'resend' || requestedDeliveryMode === 'live') {
-    if (hasLiveEmailConfig) {
-      deliveryMode = 'live';
-      deliveryReason = allowedRecipients.length > 0
-        ? 'Real email enabled via Resend (restricted to STANDBY_ALLOWED_RECIPIENTS).'
-        : 'Real email enabled via Resend.';
-    } else {
-      deliveryMode = 'simulated';
-      deliveryReason = 'Live mode requested, but RESEND_API_KEY or RESEND_FROM_EMAIL is missing. Falling back to simulated inbox.';
-    }
-  } else if (requestedDeliveryMode === 'auto' && hasLiveEmailConfig) {
+  if (requestedDeliveryMode === 'simulated') {
+    deliveryMode = 'simulated';
+    deliveryReason = 'Simulated inbox mode explicitly selected.';
+  } else if (hasAnyLiveChannel) {
     deliveryMode = 'live';
-    deliveryReason = allowedRecipients.length > 0
-      ? 'Real email enabled via Resend (restricted to STANDBY_ALLOWED_RECIPIENTS).'
-      : 'Real email enabled via Resend.';
+    deliveryReason = `Live delivery active via: ${enabledNames.join(', ')}.`;
+  } else if (requestedDeliveryMode === 'twilio' || requestedDeliveryMode === 'resend' || requestedDeliveryMode === 'live') {
+    deliveryMode = 'simulated';
+    deliveryReason =
+      'Live mode requested, but Twilio/Resend credentials are missing. Falling back to simulated inbox.';
   }
+
+  const availableChannels = {
+    sms: hasLiveSms,
+    whatsapp: hasLiveWhatsapp,
+    email: hasLiveEmail
+  };
 
   // Optional worker secret for POST /api/standby/internal/tick (cron triggers)
   const workerSecret = (env.STANDBY_WORKER_SECRET || '').trim();
@@ -80,6 +99,11 @@ export function loadStandbyConfig(env = process.env) {
     maxOutboxAttempts,
     deliveryMode,
     deliveryReason,
+    availableChannels,
+    twilioAccountSid,
+    twilioAuthToken,
+    twilioSmsFrom,
+    twilioWhatsappFrom,
     resendApiKey,
     resendFromEmail,
     allowedRecipients,

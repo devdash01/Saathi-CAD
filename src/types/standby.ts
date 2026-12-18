@@ -10,10 +10,12 @@ export type StandbyDeliveryState =
 
 export type StandbyDeliveryMode = 'live' | 'simulated';
 
+export type StandbyChannel = 'sms' | 'whatsapp' | 'email' | 'simulated_inbox';
+
 export interface StandbyContact {
   id: string;
   displayName: string;
-  channel: 'email' | 'simulated_inbox';
+  channel: StandbyChannel;
   destinationMasked: string;
   isVerified: boolean;
   isDemoAllowlisted: boolean;
@@ -44,7 +46,7 @@ export interface StandbySession {
   contact: {
     id: string;
     displayName: string;
-    channel: 'email' | 'simulated_inbox';
+    channel: StandbyChannel;
     destinationMasked: string;
   };
   consent: {
@@ -56,7 +58,7 @@ export interface StandbySession {
   };
   delivery: {
     state: StandbyDeliveryState;
-    channel: 'email' | 'simulated_inbox';
+    channel: StandbyChannel;
     mode: StandbyDeliveryMode;
     providerAcceptedAtUtc?: string | null;
     error?: string | null;
@@ -72,6 +74,11 @@ export interface StandbyBootstrap {
   demoMode: boolean;
   deliveryMode: StandbyDeliveryMode;
   deliveryReason: string;
+  availableChannels?: {
+    sms: boolean;
+    whatsapp: boolean;
+    email: boolean;
+  };
   schedulerConfigured: boolean;
   workerIntervalMs: number;
   minDeadlineSeconds: number;
