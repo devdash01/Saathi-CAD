@@ -46,10 +46,19 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     });
   }
 
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.toLowerCase().includes('application/json');
+
   let data: Record<string, unknown> = {};
+  let parseFailed = false;
   try {
-    data = (await res.json()) as Record<string, unknown>;
+    if (isJson) {
+      data = (await res.json()) as Record<string, unknown>;
+    } else {
+      parseFailed = true;
+    }
   } catch {
+    parseFailed = true;
     data = {};
   }
 
@@ -63,12 +72,38 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
 
+  if (parseFailed) {
+    throw new StandbyApiError(
+      'The Standby server API is not reachable at this deployment yet. Configure VITE_STANDBY_API_BASE or run the local Standby server.',
+      {
+        status: res.status,
+        code: 'BACKEND_NOT_CONFIGURED',
+        isNetworkError: true
+      }
+    );
+  }
+
   return data as T;
 }
 
 export const standbyApi = {
-  bootstrap(): Promise<StandbyBootstrap> {
-    return requestJson<StandbyBootstrap>('/api/standby/bootstrap', { method: 'GET' });
+  async bootstrap(): Promise<StandbyBootstrap> {
+    const data = await requestJson<StandbyBootstrap>('/api/standby/bootstrap', { method: 'GET' });
+    if (
+      !data ||
+      typeof data.serverTimeUtc !== 'string' ||
+      !Array.isArray(data.contacts) ||
+      !Array.isArray(data.presets)
+    ) {
+      throw new StandbyApiError(
+        'The Standby server returned an unexpected response. Standby isn’t active.',
+        {
+          code: 'INVALID_BOOTSTRAP',
+          isNetworkError: true
+        }
+      );
+    }
+    return data;
   },
 
   createSession(input: CreateStandbyInput): Promise<{ session: StandbySession; serverTimeUtc: string }> {

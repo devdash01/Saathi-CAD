@@ -38,7 +38,10 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   });
 
-  const [contactId, setContactId] = useState<string>(bootstrap.contacts[0]?.id || '');
+  const contacts = useMemo(() => bootstrap.contacts ?? [], [bootstrap.contacts]);
+  const presets = useMemo(() => bootstrap.presets ?? [], [bootstrap.presets]);
+
+  const [contactId, setContactId] = useState<string>(contacts[0]?.id || '');
 
   // Explicit safe defaults required by spec:
   // - Default to "Do not call this phone"
@@ -50,12 +53,12 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
   const [locError, setLocError] = useState<string | null>(null);
 
   const [nextStepCode, setNextStepCode] = useState<string>(
-    bootstrap.presets[0]?.code || 'text_first'
+    presets[0]?.code || 'text_first'
   );
   const [customInstruction, setCustomInstruction] = useState<string>('');
 
-  const selectedContact = bootstrap.contacts.find((c) => c.id === contactId) || null;
-  const selectedPreset = bootstrap.presets.find((p) => p.code === nextStepCode);
+  const selectedContact = contacts.find((c) => c.id === contactId) || null;
+  const selectedPreset = presets.find((p) => p.code === nextStepCode);
 
   const durationOptions = useMemo(() => {
     const list = [
@@ -78,7 +81,7 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
   const effectiveInstructionText =
     nextStepCode === 'custom'
       ? customInstruction.trim() || '(Write a short instruction above)'
-      : selectedPreset?.text || bootstrap.presets[0]?.text || '';
+      : selectedPreset?.text || presets[0]?.text || '';
 
   const handleToggleLocation = async (checked: boolean) => {
     setShareLocation(checked);
@@ -246,7 +249,7 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
           <div id="stby-contact-heading" className="stby-section-label">
             Trusted contact
           </div>
-          {bootstrap.contacts.length === 0 ? (
+          {contacts.length === 0 ? (
             <div className="stby-caption">
               No verified or allow-listed contacts are available yet.
             </div>
@@ -261,7 +264,7 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
                 value={contactId}
                 onChange={(e) => setContactId(e.target.value)}
               >
-                {bootstrap.contacts.map((c) => (
+                {contacts.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.displayName} — {c.destinationMasked}
                   </option>
@@ -329,7 +332,7 @@ export const StandbySetupScreen: React.FC<StandbySetupScreenProps> = ({
               value={nextStepCode}
               onChange={(e) => setNextStepCode(e.target.value)}
             >
-              {bootstrap.presets.map((p) => (
+              {presets.map((p) => (
                 <option key={p.code} value={p.code}>
                   {p.label}
                 </option>
