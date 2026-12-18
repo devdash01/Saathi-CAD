@@ -2,6 +2,7 @@ services:
   - type: web
     name: saathi-standby-api
     runtime: docker
+    plan: free
     dockerfilePath: ./server/standby/Dockerfile
     dockerContext: .
     healthCheckPath: /api/standby/health
