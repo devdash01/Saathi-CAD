@@ -15,19 +15,22 @@ import {
   Radio,
   Users,
   Zap,
-  Copy
+  Copy,
+  Clock
 } from 'lucide-react';
 import { speechService } from '../services/speechRecognitionService';
 import { TacticalEmergencyMap } from './TacticalEmergencyMap';
 import { deviceLocationService } from '../services/deviceLocationService';
 import { emergencyContactService } from '../services/emergencyContactService';
 import { EmergencyContactModal } from './EmergencyContactModal';
+import { StandbyFlow } from './standby/StandbyFlow';
+import { StandbyRecipientView } from './standby/StandbyRecipientView';
 import { HighlightedEmergencyText } from '../services/emergencyKeywordService';
 import type { EmergencyServiceEntity } from '../services/locationService';
 import type { SafeSignalQuestion, AgencyDispatchState, EmergencyContact } from '../types';
 import type { EmergencyReport } from '../types/report';
 
-export type CitizenScreenName = 'landing' | 'call' | 'chat' | 'confirm' | 'case';
+export type CitizenScreenName = 'landing' | 'call' | 'chat' | 'confirm' | 'case' | 'standby' | 'standby-recipient';
 
 interface UserPhoneViewProps {
   currentInputText: string;
@@ -71,8 +74,9 @@ export const UserPhoneView: React.FC<UserPhoneViewProps> = ({
   operatorName: _operatorName,
   nearbyServices = []
 }) => {
-  // Screen state matching Pages 1 - 5 of design
+  // Screen state matching Pages 1 - 5 of design + Standby check-in
   const [activeScreen, setActiveScreen] = useState<CitizenScreenName>('landing');
+  const [previewRecipientToken, setPreviewRecipientToken] = useState<string | null>(null);
 
   // Selected language
   const [selectedLanguage, setSelectedLanguage] = useState<'Hinglish' | 'Hindi' | 'English'>('Hinglish');
@@ -1100,6 +1104,35 @@ export const UserPhoneView: React.FC<UserPhoneViewProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Visually separated utility feature: Saathi Standby */}
+                <div className="stby-divider-label">Planned check-in</div>
+                <button
+                  type="button"
+                  className="stby-entry-card"
+                  onClick={() => setActiveScreen('standby')}
+                  aria-label="Open Saathi Standby timed check-in"
+                >
+                  <div className="stby-entry-top">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div className="stby-entry-icon">
+                        <Clock size={18} aria-hidden="true" />
+                      </div>
+                      <div>
+                        <div className="stby-entry-title">Saathi Standby</div>
+                        <div className="stby-entry-sub">
+                          Opt-in timed check-in. Separate from SOS.
+                        </div>
+                      </div>
+                    </div>
+                    <span className="stby-badge stby-badge-ended">Check-in</span>
+                  </div>
+                  <div className="stby-entry-sub">
+                    Notifies one trusted contact if you miss a deadline — even if your phone goes
+                    offline. Sends nothing unless armed.
+                  </div>
+                </button>
+
                 <div className="good-to-know-section">
                   <div className="good-to-know-heading">GOOD TO KNOW</div>
                   <div className="good-to-know-item">
@@ -1141,6 +1174,26 @@ export const UserPhoneView: React.FC<UserPhoneViewProps> = ({
                 </button>
               </div>
             </div>
+          )}
+
+          {/* ======================================================== */}
+          {/* PAGE 6: SAATHI STANDBY (OPT-IN TIMED CHECK-IN)           */}
+          {/* ======================================================== */}
+          {activeScreen === 'standby' && (
+            <StandbyFlow
+              onBack={() => setActiveScreen('landing')}
+              onOpenRecipientToken={(token) => {
+                setPreviewRecipientToken(token);
+                setActiveScreen('standby-recipient');
+              }}
+            />
+          )}
+
+          {activeScreen === 'standby-recipient' && previewRecipientToken && (
+            <StandbyRecipientView
+              token={previewRecipientToken}
+              onExit={() => setActiveScreen('standby')}
+            />
           )}
 
           {/* ======================================================== */}

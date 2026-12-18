@@ -26,6 +26,9 @@ dist-ssr
 # Vercel
 .vercel
 
+# Standby local SQLite database
+server/standby/data/
+
 # Android & Capacitor build artifacts
 android/.gradle
 android/build

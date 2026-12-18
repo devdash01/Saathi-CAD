@@ -2,6 +2,7 @@ import { StrictMode, Component, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { StandbyRecipientView } from './components/standby/StandbyRecipientView.tsx'
 
 interface Props {
   children: ReactNode;
@@ -117,10 +118,19 @@ class GlobalErrorBoundary extends Component<Props, State> {
   }
 }
 
+const recipientRouteMatch =
+  typeof window !== 'undefined'
+    ? window.location.pathname.match(/^\/standby\/r\/([A-Za-z0-9_-]{16,128})\/?$/)
+    : null;
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <GlobalErrorBoundary>
-      <App />
+      {recipientRouteMatch ? (
+        <StandbyRecipientView token={recipientRouteMatch[1]} />
+      ) : (
+        <App />
+      )}
     </GlobalErrorBoundary>
   </StrictMode>,
 )
