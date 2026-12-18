@@ -17,6 +17,6 @@ services:
       - key: STANDBY_DELIVERY_MODE
         value: simulated
       - key: STANDBY_PUBLIC_BASE_URL
-        sync: false # Set to your Vercel URL, e.g. https://saathi.vercel.app
+        value: https://saathi-tawny-theta.vercel.app
       - key: STANDBY_ALLOWED_ORIGINS
-        sync: false # Set to your Vercel URL, e.g. https://saathi.vercel.app
+        value: https://saathi-tawny-theta.vercel.app
