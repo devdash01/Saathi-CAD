@@ -30,6 +30,7 @@ export function loadStandbyConfig(env = process.env) {
   const twilioAuthToken = (env.TWILIO_AUTH_TOKEN || '').trim();
   const twilioSmsFrom = (env.TWILIO_SMS_FROM || '').trim();
   const twilioWhatsappFrom = (env.TWILIO_WHATSAPP_FROM || '').trim();
+  const twilioWhatsappContentSid = (env.TWILIO_WHATSAPP_CONTENT_SID || '').trim();
   const hasTwilioAuth = Boolean(twilioAccountSid && twilioAuthToken);
   const hasLiveSms = Boolean(hasTwilioAuth && twilioSmsFrom);
   const hasLiveWhatsapp = Boolean(hasTwilioAuth && twilioWhatsappFrom);
@@ -104,6 +105,7 @@ export function loadStandbyConfig(env = process.env) {
     twilioAuthToken,
     twilioSmsFrom,
     twilioWhatsappFrom,
+    twilioWhatsappContentSid,
     resendApiKey,
     resendFromEmail,
     allowedRecipients,

@@ -98,6 +98,7 @@ export async function sendTwilioMessage({
   channel,
   to,
   body,
+  contentVariables,
   fetchImpl = fetch
 }) {
   checkAllowList(config, to);
@@ -127,9 +128,17 @@ export async function sendTwilioMessage({
 
   const form = new URLSearchParams({
     From: fromValue,
-    To: toValue,
-    Body: body
+    To: toValue
   });
+
+  if (isWhatsapp && config.twilioWhatsappContentSid) {
+    form.set('ContentSid', config.twilioWhatsappContentSid);
+    if (contentVariables) {
+      form.set('ContentVariables', JSON.stringify(contentVariables));
+    }
+  } else {
+    form.set('Body', body);
+  }
 
   const res = await fetchImpl(url, {
     method: 'POST',
@@ -178,6 +187,7 @@ export async function sendVerificationMessage({
       channel,
       to: destination,
       body: messageText,
+      contentVariables: { '1': 'Saathi Standby code', '2': String(code) },
       fetchImpl
     });
     return true;
@@ -224,6 +234,7 @@ export async function deliverOutboxItem({ db, config, outboxRow, payload, nowUtc
       channel: outboxRow.channel,
       to: payload.destination,
       body: preview.smsBody,
+      contentVariables: { '1': 'Missed check-in', '2': recipientUrl },
       fetchImpl
     });
     return {
