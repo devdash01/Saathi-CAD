@@ -1,0 +1,144 @@
+/* ==========================================================================
+   SAATHI 181 — Single Source of Truth Design Tokens
+   Approved Palette:
+     Almond Milk : #F4F1DE (Main background)
+     Blush Clay  : #DDBEA9 (Secondary warm accent / warning)
+     Sage Mist   : #A3C4BC (Supporting surfaces / active info)
+     Moss Focus  : #588157 (Primary brand / normal / online)
+     Cayenne Pop : #FF6F59 (Emergency / SOS / P1 critical)
+   ========================================================================== */
+
+:root {
+  /* Core Semantic Tokens */
+  --background: #F4F1DE;
+  --surface: #FFFEFA;
+  --surface-secondary: #EEF0E7;
+  --surface-muted: #E8EDE7;
+  --text-primary: #26352D;
+  --text-secondary: #737B73;
+  --border: #E5E5DA;
+  --border-strong: #D5D6C7;
+  --brand-primary: #588157;
+  --brand-primary-hover: #466846;
+  --brand-primary-dark: #344E41;
+  --brand-soft: #A3C4BC;
+  --brand-surface: #E6EFEA;
+  --emergency: #FF6F59;
+  --emergency-hover: #E85A45;
+  --emergency-dark: #A62B19;
+  --emergency-soft: #FCE9E4;
+  --secondary-warm: #DDBEA9;
+  --warning-surface: #F6ECE2;
+  --warning-text: #7A4B2A;
+
+  /* Named Palette Aliases */
+  --saathi-almond: var(--background);
+  --saathi-blush: var(--secondary-warm);
+  --saathi-sage-mist: var(--brand-soft);
+  --saathi-moss: var(--brand-primary);
+  --saathi-moss-hover: var(--brand-primary-hover);
+  --saathi-moss-dark: var(--brand-primary-dark);
+  --saathi-cayenne: var(--emergency);
+  --saathi-cayenne-hover: var(--emergency-hover);
+  --saathi-cayenne-dark: var(--emergency-dark);
+
+  --saathi-white: #FFFFFF;
+  --saathi-warm-white: var(--surface);
+  --saathi-surface-sage: var(--surface-muted);
+  --saathi-surface-moss: var(--brand-surface);
+  --saathi-surface-blush: var(--warning-surface);
+  --saathi-surface-cayenne: var(--emergency-soft);
+  --saathi-surface-sidebar: #E1EAE5;
+
+  --saathi-text: var(--text-primary);
+  --saathi-text-muted: var(--text-secondary);
+  --saathi-text-dim: #858D86;
+
+  --saathi-border: rgba(38, 53, 45, 0.10);
+  --saathi-border-strong: rgba(38, 53, 45, 0.16);
+  --saathi-border-moss: rgba(88, 129, 87, 0.28);
+  --saathi-border-cayenne: rgba(255, 111, 89, 0.35);
+
+  /* Emergency Priority Semantics (unified across Citizen, Operator & Modals) */
+  --priority-p1: #FF6F59;
+  --priority-p1-bg: #FCE9E4;
+  --priority-p1-text: #A62B19;
+  --priority-p1-border: rgba(255, 111, 89, 0.42);
+
+  --priority-p2: #DDBEA9;
+  --priority-p2-bg: #F6ECE2;
+  --priority-p2-text: #7A4B2A;
+  --priority-p2-border: rgba(221, 190, 169, 0.85);
+
+  --priority-p3: #A3C4BC;
+  --priority-p3-bg: #E6EFEA;
+  --priority-p3-text: #2F5246;
+  --priority-p3-border: rgba(163, 196, 188, 0.78);
+
+  --priority-p4: #588157;
+  --priority-p4-bg: #EEF0E7;
+  --priority-p4-text: #344E41;
+  --priority-p4-border: rgba(88, 129, 87, 0.28);
+
+  /* Restrained Shadows */
+  --saathi-shadow-xs: 0 1px 2px rgba(38, 53, 45, 0.04);
+  --saathi-shadow-sm: 0 2px 8px rgba(38, 53, 45, 0.05);
+  --saathi-shadow-md: 0 8px 22px rgba(38, 53, 45, 0.08);
+  --saathi-shadow-lg: 0 14px 36px rgba(38, 53, 45, 0.11);
+
+  /* Standardized Radii */
+  --saathi-radius-sm: 6px;
+  --saathi-radius-md: 10px;
+  --saathi-radius-lg: 14px;
+  --saathi-radius-xl: 18px;
+
+  /* Standardized Typography (Inter everywhere) */
+  --saathi-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --saathi-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Legacy aliases mapped to unified SAATHI tokens (prevents dark/blue fallback leakage) */
+  --bg-elevated: var(--surface-secondary);
+  --border-subtle: var(--border);
+  --text-main: var(--text-primary);
+  --text-muted: var(--text-secondary);
+  --text-dim: var(--saathi-text-dim);
+  --accent-blue: var(--brand-primary);
+  --accent-blue-subtle: var(--surface-muted);
+  --accent-green: var(--brand-primary);
+  --accent-green-subtle: var(--brand-surface);
+  --accent-red: var(--emergency);
+  --accent-red-subtle: var(--emergency-soft);
+  --accent-red-border: var(--saathi-border-cayenne);
+  --font-mono: var(--saathi-mono);
+  --radius-sm: var(--saathi-radius-sm);
+  --radius-md: var(--saathi-radius-md);
+
+  /* --sm-* aliases */
+  --sm-bg-canvas: var(--background);
+  --sm-bg-surface: var(--surface);
+  --sm-bg-soft: var(--surface-secondary);
+  --sm-bg-sidebar: var(--saathi-surface-sidebar);
+  --sm-bg-sage-tint: var(--surface-muted);
+  --sm-bg-coral-tint: var(--emergency-soft);
+  --sm-bg-sand-tint: var(--warning-surface);
+  --sm-sage: var(--brand-primary);
+  --sm-sage-hover: var(--brand-primary-hover);
+  --sm-sage-soft: var(--brand-soft);
+  --sm-sage-text: var(--brand-primary-dark);
+  --sm-coral: var(--emergency);
+  --sm-coral-deep: var(--emergency-hover);
+  --sm-coral-text: var(--emergency-dark);
+  --sm-sand-text: var(--warning-text);
+  --sm-ink: var(--text-primary);
+  --sm-ink-muted: var(--text-secondary);
+  --sm-ink-dim: var(--saathi-text-dim);
+  --sm-border: var(--saathi-border);
+  --sm-border-strong: var(--saathi-border-strong);
+  --sm-shadow-sm: var(--saathi-shadow-sm);
+  --sm-shadow-md: var(--saathi-shadow-md);
+  --sm-shadow-lg: var(--saathi-shadow-lg);
+  --sm-radius-sm: var(--saathi-radius-sm);
+  --sm-radius-md: var(--saathi-radius-md);
+  --sm-radius-lg: var(--saathi-radius-lg);
+  --sm-radius-xl: var(--saathi-radius-xl);
+}

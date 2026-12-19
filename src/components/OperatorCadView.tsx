@@ -1,16 +1,35 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   MapPin,
-  Maximize2,
-  Minimize2,
-  Mic,
   Radio,
   Zap,
-  Check
+  Check,
+  Users,
+  BarChart3,
+  Settings,
+  Headphones,
+  Bell,
+  ChevronRight,
+  ChevronDown,
+  Phone,
+  MessageSquare,
+  Send,
+  Shield,
+  Activity,
+  FlaskConical,
+  Maximize2,
+  Home,
+  AlertCircle
 } from 'lucide-react';
 import { TacticalEmergencyMap } from './TacticalEmergencyMap';
+import { SaathiShieldLogo } from './SaathiShieldLogo';
+import { TriageSafetyInsights } from './operator/TriageSafetyInsights';
+import { RealStressLabPanel } from './stress-lab/RealStressLabPanel';
+import { ShiftWallboardPanel } from './wallboard/ShiftWallboardPanel';
+import { IncidentContinuityModal } from './IncidentContinuityModal';
 import { emergencyContactService } from '../services/emergencyContactService';
-import { parseEmergencyKeywords, HighlightedEmergencyText } from '../services/emergencyKeywordService';
+import { HighlightedEmergencyText } from '../services/emergencyKeywordService';
+import type { SyncStatus } from '../services/cloudSyncService';
 import type {
   StructuredTriage,
   SafetyFloor,
@@ -23,7 +42,14 @@ import type {
 import type { EmergencyServiceEntity } from '../services/locationService';
 import type { EmergencyReport, OperatorSession } from '../types/report';
 
-export type OperatorCadTab = 'console' | 'incidents' | 'wallboard' | 'stresslab';
+export type OperatorCadTab =
+  | 'console'
+  | 'incidents'
+  | 'livemap'
+  | 'resources'
+  | 'wallboard'
+  | 'stresslab'
+  | 'settings';
 
 interface OperatorCadProps {
   inputText: string;
@@ -55,6 +81,17 @@ interface OperatorCadProps {
   operatorSession: OperatorSession;
   aiConfidence?: { score: number; isUncertain: boolean; rationale: string };
   onUpdateLocation?: (loc: string) => void;
+  syncStatus?: SyncStatus;
+  isOnline?: boolean;
+  syncChannel?: string;
+  onChangeSyncChannel?: (channel: string) => void;
+}
+
+function getTimeGreeting(): string {
+  const hr = new Date().getHours();
+  if (hr < 12) return 'Good morning,';
+  if (hr < 17) return 'Good afternoon,';
+  return 'Good evening,';
 }
 
 export const OperatorCadView: React.FC<OperatorCadProps> = ({
@@ -66,38 +103,40 @@ export const OperatorCadView: React.FC<OperatorCadProps> = ({
   nearbyServices,
   audioUrl: _audioUrl,
   triage,
-  safetyFloor: _safetyFloor,
+  safetyFloor,
   agencies,
   questions,
   onDispatchAgency,
-  onSendToCaller: _onSendToCaller,
+  onApproveQuestion,
+  onSendToCaller,
   onSendCustomQuestion,
+  onApplySimulation,
+  isLiveLocationSharing,
   activeReport,
-  onAcknowledgeReport: _onAcknowledgeReport,
+  allReports = [],
+  onSelectReport,
+  onAcknowledgeReport,
   onOverridePriority,
   onCallerAnswer,
   onAppendInput,
-  operatorSession: _operatorSession,
+  operatorSession,
   aiConfidence: _aiConfidence,
-  onUpdateLocation: _onUpdateLocation
+  onUpdateLocation,
+  sarvamStatus,
+  syncStatus = 'connected',
+  isOnline = true,
+  syncChannel = 'saathi-live-1187',
+  onChangeSyncChannel
 }) => {
-  // Navigation Tabs: Console | Incidents | Wallboard | Stress Lab
   const [activeTab, setActiveTab] = useState<OperatorCadTab>('console');
+  const [isEditingChannel, setIsEditingChannel] = useState(false);
+  const [channelDraft, setChannelDraft] = useState(syncChannel);
+  const [showOperatorMenu, setShowOperatorMenu] = useState(false);
+  const [showNotifMenu, setShowNotifMenu] = useState(false);
+  const [isContinuityModalOpen, setIsContinuityModalOpen] = useState(false);
+  const [showExpandedTriage, setShowExpandedTriage] = useState(false);
+  const [showTranscriptNoteInput, setShowTranscriptNoteInput] = useState(false);
 
-  // Real-time ticking clock (e.g. 09:41:35)
-  const [currentTimeStr, setCurrentTimeStr] = useState(() => {
-    const d = new Date();
-    return d.toTimeString().split(' ')[0];
-  });
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const d = new Date();
-      setCurrentTimeStr(d.toTimeString().split(' ')[0]);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // Determine if citizen has provided any live input
   const rawCallerText = (inputText || activeReport?.callerText || '').trim();
   const hasInput = Boolean(
     rawCallerText.length > 0 ||
@@ -106,54 +145,11 @@ export const OperatorCadView: React.FC<OperatorCadProps> = ({
     (activeReport && activeReport.urgencyLevel && activeReport.urgencyLevel !== 'LOW')
   );
 
-  // Queue filter on Console
-  const [queueFilter, setQueueFilter] = useState<'all' | 'p1p2' | 'coded'>('all');
-  const [selectedCallId, setSelectedCallId] = useState<string>(activeReport?.id || 'INC-1187');
-
-  // Manual note input in Live Transcript
-  const [manualNote, setManualNote] = useState('');
-  const [notesList, setNotesList] = useState<string[]>([]);
-
-  const handleAddManualNote = () => {
-    if (!manualNote.trim()) return;
-    const note = manualNote.trim();
-    setNotesList((prev) => [...prev, note]);
-    setManualNote('');
-    if (onAppendInput) {
-      onAppendInput(note);
-    }
-  };
-
-  // SafeSignal selection in Console
-  const [selectedAnswer, setSelectedAnswer] = useState<'Haan' | 'Nahi' | 'NoAnswer' | null>(null);
-
-  // Location input on right column
-  const [locationInput, setLocationInput] = useState(extractedLocation || '');
-  const [isLocationConfirmed, setIsLocationConfirmed] = useState(Boolean(extractedLocation));
-  const [isMapExpanded, setIsMapExpanded] = useState(false);
-
-  // Custom question state for operator
-  const [customQuestionInput, setCustomQuestionInput] = useState('');
-  const [isCustomQuestionSent, setIsCustomQuestionSent] = useState(false);
-
-  // Emergency Contacts state for operator console (Guardian SOS)
-  const [emergencyContacts, setEmergencyContacts] = useState<EmergencyContact[]>(() =>
-    emergencyContactService.getContacts()
-  );
-
-  useEffect(() => {
-    const unsub = emergencyContactService.subscribe((list) => {
-      setEmergencyContacts(list);
-    });
-    return unsub;
-  }, []);
-
-  // Live Call Duration Timer & State (starts at 00:00 when clean)
+  // Live Call Duration
   const [callDuration, setCallDuration] = useState(0);
   const [isCallEnded, setIsCallEnded] = useState(false);
   const [isEscalatedToP1, setIsEscalatedToP1] = useState(false);
 
-  // Restart duration when a new distress input session is received
   const prevCallerTextRef = useRef<string>('');
   useEffect(() => {
     if (rawCallerText && !prevCallerTextRef.current) {
@@ -166,9 +162,7 @@ export const OperatorCadView: React.FC<OperatorCadProps> = ({
 
   useEffect(() => {
     if (isCallEnded || !hasInput) return;
-    const interval = setInterval(() => {
-      setCallDuration((prev) => prev + 1);
-    }, 1000);
+    const interval = setInterval(() => setCallDuration((prev) => prev + 1), 1000);
     return () => clearInterval(interval);
   }, [isCallEnded, hasInput]);
 
@@ -178,35 +172,39 @@ export const OperatorCadView: React.FC<OperatorCadProps> = ({
     return `${m}:${s}`;
   };
 
-  // Sync extracted location dynamically
-  useEffect(() => {
-    if (extractedLocation) {
-      setLocationInput(extractedLocation);
-      setIsLocationConfirmed(true);
-    }
-  }, [extractedLocation]);
+  // Manual notes & SafeSignal states
+  const [manualNote, setManualNote] = useState('');
+  const [notesList, setNotesList] = useState<string[]>([]);
+  const [selectedAnswer, setSelectedAnswer] = useState<'Haan' | 'Nahi' | 'NoAnswer' | null>(null);
+  const [isCustomQuestionSent, setIsCustomQuestionSent] = useState(false);
 
-  // Stress Lab twist checkboxes (Page 9)
-  const [stressTwists, setStressTwists] = useState({
-    weapon: true,
-    conflicting: true,
-    silent: false,
-    injuryLate: false,
-    locationChanges: false
-  });
-  const [_stressSimRunCount, _setStressSimRunCount] = useState(1);
-
-  // Incidents Tab selected incident
-  const [selectedIncidentId, setSelectedIncidentId] = useState(activeReport?.id || 'INC-1187');
-  const [incidentFilter, setIncidentFilter] = useState<'open' | 'closed' | 'linked'>('open');
+  // Incidents filter states
+  const [incidentFilter, setIncidentFilter] = useState<'open' | 'closed'>('open');
+  const [incidentPriorityFilter, setIncidentPriorityFilter] = useState<'all' | 'CRITICAL' | 'SEVERE'>('all');
   const [incidentSearchQuery, setIncidentSearchQuery] = useState('');
+  const [docketActionToast, setDocketActionToast] = useState<string | null>(null);
   const [eventLogFilter, setEventLogFilter] = useState<'all' | 'caller' | 'operator' | 'system' | 'units'>('all');
 
-  // Handle SafeSignal button click on Console
+  // Emergency Contacts
+  const [emergencyContacts, setEmergencyContacts] = useState<EmergencyContact[]>(() =>
+    emergencyContactService.getContacts()
+  );
+  useEffect(() => {
+    const unsub = emergencyContactService.subscribe((list) => setEmergencyContacts(list));
+    return unsub;
+  }, []);
+
+  const handleAddManualNote = () => {
+    if (!manualNote.trim()) return;
+    const note = manualNote.trim();
+    setNotesList((prev) => [...prev, note]);
+    setManualNote('');
+    if (onAppendInput) onAppendInput(note);
+  };
+
   const handleSafeSignalSelect = (ans: 'Haan' | 'Nahi' | 'NoAnswer') => {
     setSelectedAnswer(ans);
     if (ans === 'Haan') {
-      onDispatchAgency('police');
       setIsEscalatedToP1(true);
     }
     if (questions && questions[0] && onCallerAnswer) {
@@ -226,1798 +224,1540 @@ export const OperatorCadView: React.FC<OperatorCadProps> = ({
     ? 'CRITICAL'
     : (triage?.urgencyLevel || 'LOW');
 
-  // Evidence detectors based on caller speech
+  const urgencyBadgeLabel = !hasInput
+    ? 'STANDBY'
+    : effectiveUrgency === 'CRITICAL'
+    ? 'P1'
+    : effectiveUrgency === 'SEVERE'
+    ? 'P2'
+    : effectiveUrgency === 'MODERATE'
+    ? 'P3'
+    : 'P4';
+
   const weaponEv = (triage?.evidenceLinks || []).find((e: EvidenceItem) =>
     e.category === 'threat' &&
-    (e.quoteHinglish.toLowerCase().includes('chaku') ||
-     e.quoteHinglish.toLowerCase().includes('hathiyar') ||
-     e.quoteHinglish.toLowerCase().includes('weapon') ||
-     e.quoteHinglish.toLowerCase().includes('knife') ||
-     e.quoteHinglish.toLowerCase().includes('bandook') ||
-     e.quoteHinglish.toLowerCase().includes('gun'))
+    ['chaku', 'hathiyar', 'weapon', 'knife', 'bandook', 'gun'].some((w) =>
+      e.quoteHinglish.toLowerCase().includes(w)
+    )
   );
-
   const injuryEv = (triage?.evidenceLinks || []).find((e: EvidenceItem) => e.category === 'injury');
 
   const reportCode = activeReport?.id
     ? (activeReport.id.startsWith('SA-') ? `INC-${activeReport.id.slice(-4)}` : activeReport.id)
     : 'INC-1187';
 
+  const alertTime = activeReport?.createdAt
+    ? new Date(activeReport.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : '15:52';
+
+  const isPoliceDispatched = agencies?.police?.status === 'DISPATCHED';
+  const isLocationLocked = Boolean(extractedLocation);
+
+  const primaryNavItems: Array<{ id: OperatorCadTab; label: string; icon: React.ReactNode }> = [
+    { id: 'console', label: 'Dashboard', icon: <Home size={15} strokeWidth={1.9} /> },
+    { id: 'incidents', label: 'Incidents', icon: <Zap size={15} strokeWidth={1.9} /> },
+    { id: 'livemap', label: 'Live Map', icon: <MapPin size={15} strokeWidth={1.9} /> },
+    { id: 'resources', label: 'Resources', icon: <Users size={15} strokeWidth={1.9} /> },
+    { id: 'wallboard', label: 'Reports', icon: <BarChart3 size={15} strokeWidth={1.9} /> },
+    { id: 'settings', label: 'Settings', icon: <Settings size={15} strokeWidth={1.9} /> }
+  ];
+
+  // Filtered audit events
+  const filteredAudit = (activeReport?.auditTrail || []).filter((item) => {
+    if (eventLogFilter === 'all') return true;
+    if (eventLogFilter === 'units') return item.action.includes('DISPATCH');
+    return item.actor === eventLogFilter;
+  });
+
+  // Fallback resources list matching reference visual if geolocation hasn't populated yet
+  const displayResources = nearbyServices.length > 0
+    ? nearbyServices.slice(0, 4)
+    : [
+        {
+          id: 'def-pcr',
+          type: 'police' as const,
+          name: 'PCR 14 · Paschim Vihar',
+          categoryLabel: '112 Police',
+          address: 'Paschim Vihar, New Delhi',
+          distanceKm: 0.9,
+          etaMins: 3,
+          lat: callerCoords[0] + 0.005,
+          lon: callerCoords[1] - 0.004,
+          contactNumber: '112',
+          status: 'available' as const
+        },
+        {
+          id: 'def-osc',
+          type: 'shelter' as const,
+          name: 'One Stop Centre',
+          categoryLabel: '181 Sakhi OSC',
+          address: 'Hari Nagar, New Delhi',
+          distanceKm: 2.4,
+          etaMins: 9,
+          lat: callerCoords[0] - 0.006,
+          lon: callerCoords[1] + 0.005,
+          contactNumber: '181',
+          status: 'available' as const
+        },
+        {
+          id: 'def-amb',
+          type: 'hospital' as const,
+          name: 'Ambulance · Trauma Unit',
+          categoryLabel: '108 Medical',
+          address: 'Mangolpuri, New Delhi',
+          distanceKm: 1.9,
+          etaMins: 7,
+          lat: callerCoords[0] + 0.004,
+          lon: callerCoords[1] + 0.006,
+          contactNumber: '108',
+          status: 'available' as const
+        }
+      ];
+
+  const handleResourceClick = (type: EmergencyServiceEntity['type']) => {
+    if (type === 'police') onDispatchAgency('police');
+    else if (type === 'hospital') onDispatchAgency('medical');
+    else if (type === 'shelter') onDispatchAgency('shelter');
+    else onDispatchAgency('legalAid');
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', width: '100%', background: '#eaedf2', color: '#0f172a', fontFamily: 'Inter, system-ui, sans-serif' }}>
+    <div className="sm-cad-shell">
       {/* ======================================================== */}
-      {/* 1. TOP CAD NAVIGATION BAR (WHITE GOVTECH THEME)           */}
+      {/* LEFT SAGE SIDEBAR                                        */}
       {/* ======================================================== */}
-      <header className="cad-top-header-181">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '20px', height: '100%' }}>
-          {/* Logo & CRC Brand */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <MapPin size={17} color="#dc2626" style={{ fill: '#dc2626', stroke: '#dc2626' }} />
-            <span style={{ fontSize: '0.86rem', fontWeight: 900, letterSpacing: '0.03em', color: '#0f172a' }}>
-              SAATHI
-            </span>
-            <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 500, marginLeft: '2px' }}>
-              181 · DELHI CRC
-            </span>
+      <aside className="sm-cad-sidebar">
+        <div>
+          <div className="sm-cad-brand">
+            <SaathiShieldLogo size={32} />
+            <span className="sm-cad-brand-name">SAATHI</span>
           </div>
 
-          {/* Navigation Tabs */}
-          <nav className="cad-nav-tabs-181">
-            <button
-              onClick={() => setActiveTab('console')}
-              className={`cad-tab-link-181 ${activeTab === 'console' ? 'active' : ''}`}
-            >
-              Console
-            </button>
-            <button
-              onClick={() => setActiveTab('incidents')}
-              className={`cad-tab-link-181 ${activeTab === 'incidents' ? 'active' : ''}`}
-            >
-              Incidents
-            </button>
-            <button
-              onClick={() => setActiveTab('wallboard')}
-              className={`cad-tab-link-181 ${activeTab === 'wallboard' ? 'active' : ''}`}
-            >
-              Wallboard
-            </button>
-            <button
-              onClick={() => setActiveTab('stresslab')}
-              className={`cad-tab-link-181 ${activeTab === 'stresslab' ? 'active' : ''}`}
-            >
-              Stress Lab
-            </button>
+          <nav className="sm-cad-nav-list">
+            {primaryNavItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`sm-cad-nav-item ${activeTab === item.id ? 'active' : ''}`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+
+            <div className="sm-cad-nav-secondary">
+              <button
+                type="button"
+                onClick={() => setActiveTab('stresslab')}
+                className={`sm-cad-nav-item ${activeTab === 'stresslab' ? 'active' : ''}`}
+                style={{ fontSize: '0.73rem', opacity: activeTab === 'stresslab' ? 1 : 0.78 }}
+              >
+                <FlaskConical size={14} strokeWidth={1.8} />
+                <span>Stress Lab</span>
+              </button>
+            </div>
           </nav>
         </div>
 
-        {/* Top Status & Metrics Right */}
-        <div className="cad-top-meta-right">
-          {activeTab === 'wallboard' && (
-            <>
-              <span>Night shift 22:00–06:00 · Supervisor SV-02</span>
-              <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', fontSize: '0.82rem' }}>
-                {currentTimeStr}
-              </span>
-            </>
-          )}
-
-          {activeTab === 'incidents' && (
-            <>
-              <span>Queue <strong style={{ color: '#0f172a' }}>{hasInput ? 1 : 0}</strong></span>
-              <span>Longest wait <strong style={{ color: hasInput ? '#dc2626' : '#64748b' }}>{hasInput ? formatDuration(callDuration) : '00:00'}</strong></span>
-              <span>OP-07</span>
-              <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', fontSize: '0.82rem' }}>
-                {currentTimeStr}
-              </span>
-            </>
-          )}
-
-          {(activeTab === 'console' || activeTab === 'stresslab') && (
-            <>
-              <span>Queue <strong style={{ color: '#0f172a' }}>{hasInput ? 1 : 0}</strong></span>
-              <span>Longest wait <strong style={{ color: hasInput ? '#dc2626' : '#64748b' }}>{hasInput ? formatDuration(callDuration) : '00:00'}</strong></span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#16a34a', fontWeight: 700 }}>
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#16a34a', display: 'inline-block' }} />
-                <span>ASR online</span>
-              </span>
-              <span>OP-07</span>
-              <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', fontSize: '0.82rem' }}>
-                {currentTimeStr}
-              </span>
-            </>
-          )}
+        {/* Bottom Helpline 181 Card */}
+        <div className="sm-cad-helpline-card">
+          <Headphones size={18} color="#344E41" strokeWidth={1.8} />
+          <div style={{ fontSize: '0.68rem', color: '#5C6560', fontWeight: 500 }}>Helpline</div>
+          <div style={{ fontSize: '1.02rem', fontWeight: 700, color: '#222925', lineHeight: 1.1 }}>181</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.64rem', fontWeight: 600, color: '#588157', marginTop: '1px' }}>
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#588157' }} />
+            <span>Online</span>
+          </div>
         </div>
-      </header>
+      </aside>
 
       {/* ======================================================== */}
-      {/* 2. TAB: CONSOLE VIEW (IMAGE 3 - FULLY DYNAMIC)           */}
+      {/* RIGHT MAIN CAD WORKSPACE                                 */}
       {/* ======================================================== */}
-      {activeTab === 'console' && (
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
-          {/* Active Call Banner */}
-          <div className="active-call-top-banner">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-              {/* Urgency Square Badge */}
-              {!hasInput ? (
-                <div className="urgency-square-p4" style={{ background: '#64748b' }}>
-                  <div className="urgency-square-num" style={{ fontSize: '1.05rem' }}>IDLE</div>
-                  <div className="urgency-square-text">STANDBY</div>
-                </div>
-              ) : effectiveUrgency === 'CRITICAL' ? (
-                <div className="urgency-square-p1">
-                  <div className="urgency-square-num">P1</div>
-                  <div className="urgency-square-text">CRITICAL</div>
-                </div>
-              ) : effectiveUrgency === 'SEVERE' ? (
-                <div className="urgency-square-p2">
-                  <div className="urgency-square-num">P2</div>
-                  <div className="urgency-square-text">HIGH</div>
-                </div>
-              ) : effectiveUrgency === 'MODERATE' ? (
-                <div className="urgency-square-p3">
-                  <div className="urgency-square-num">P3</div>
-                  <div className="urgency-square-text">MEDIUM</div>
-                </div>
-              ) : (
-                <div className="urgency-square-p4">
-                  <div className="urgency-square-num">P4</div>
-                  <div className="urgency-square-text">ROUTINE</div>
-                </div>
-              )}
+      <div className="sm-cad-main-area">
+        {/* Clean Minimal Top Header matching IMAGE 1 */}
+        <header className="sm-cad-topbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                background:
+                  syncStatus === 'connected'
+                    ? '#588157'
+                    : syncStatus === 'connecting'
+                    ? '#D97706'
+                    : '#FF6F59'
+              }}
+            />
+            <span style={{ fontSize: '0.78rem', fontWeight: 500, color: '#37413B' }}>
+              {syncStatus === 'connected'
+                ? 'Cloud Sync: Active'
+                : syncStatus === 'connecting'
+                ? 'Cloud Sync: Connecting…'
+                : 'Cloud Sync: Offline'}
+            </span>
+            {isEditingChannel ? (
+              <input
+                type="text"
+                value={channelDraft}
+                onChange={(e) => setChannelDraft(e.target.value)}
+                onBlur={() => {
+                  setIsEditingChannel(false);
+                  onChangeSyncChannel?.(channelDraft);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setIsEditingChannel(false);
+                    onChangeSyncChannel?.(channelDraft);
+                  }
+                }}
+                autoFocus
+                style={{
+                  border: '1px solid #588157',
+                  borderRadius: '6px',
+                  padding: '2px 7px',
+                  fontSize: '0.7rem',
+                  width: '110px',
+                  outline: 'none'
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setChannelDraft(syncChannel);
+                  setIsEditingChannel(true);
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#7B8580',
+                  padding: '2px 4px',
+                  fontSize: '0.68rem',
+                  fontWeight: 500,
+                  cursor: 'pointer'
+                }}
+                title="Click to edit pairing session room"
+              >
+                #{syncChannel}
+              </button>
+            )}
+          </div>
 
-              <div>
-                <div style={{ fontSize: '1.02rem', fontWeight: 800, color: '#0f172a' }}>
-                  {!hasInput ? (
-                    `${reportCode} · Inbound Channel Active — Awaiting Caller Transmission`
-                  ) : (
-                    `${reportCode} ${triage?.threats?.length ? triage.threats.join(' · ') : 'Distress Alert'} — Inbound Triage`
-                  )}
-                </div>
-                <div style={{ fontSize: '0.72rem', color: '#475569', marginTop: '2px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                  <span>Caller 98XXX-X2666 · Airtel 4G · Hinglish</span>
-                  <span>
-                    Area: <strong style={{ color: isLocationConfirmed ? '#16a34a' : '#ea580c' }}>{extractedLocation || 'Paschim Vihar GPS Locked'}</strong>
-                  </span>
-                  {hasInput && (
-                    <span style={{ color: '#ea580c', fontWeight: 700 }}>Floor {effectiveUrgency} locked</span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Right Action Buttons */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', position: 'relative' }}>
+            {/* Notification Bell */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowNotifMenu(!showNotifMenu);
+                setShowOperatorMenu(false);
+              }}
+              style={{
+                position: 'relative',
+                background: 'none',
+                border: 'none',
+                color: '#222925',
+                cursor: 'pointer',
+                padding: '4px',
+                display: 'flex',
+                alignItems: 'center'
+              }}
+              title="Recent system & audit alerts"
+            >
+              <Bell size={17} strokeWidth={1.8} />
+              {(activeReport?.auditTrail?.length || 0) > 0 && (
                 <span
                   style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: '50%',
-                    background: hasInput ? '#dc2626' : '#16a34a',
-                    animation: hasInput ? 'ping 1.5s infinite' : 'none'
+                    position: 'absolute',
+                    top: 0,
+                    right: -2,
+                    background: '#FF6F59',
+                    color: '#FFFFFF',
+                    fontSize: '0.58rem',
+                    fontWeight: 700,
+                    minWidth: '14px',
+                    height: '14px',
+                    borderRadius: '999px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '0 3px'
                   }}
-                />
-                <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#0f172a' }}>
-                  {hasInput ? 'LIVE' : 'READY'}
+                >
+                  {Math.min(9, activeReport?.auditTrail?.length || 1)}
                 </span>
-                <span style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: '0.94rem', color: '#0f172a' }}>
-                  {formatDuration(callDuration)}
-                </span>
-              </div>
+              )}
+            </button>
 
-              <button
+            {/* Operator Profile */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowOperatorMenu(!showOperatorMenu);
+                setShowNotifMenu(false);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '7px',
+                background: 'transparent',
+                border: 'none',
+                padding: '2px 4px',
+                cursor: 'pointer'
+              }}
+            >
+              <span
                 style={{
-                  background: '#ffffff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '4px',
-                  padding: '6px 10px',
-                  cursor: 'pointer',
+                  width: 26,
+                  height: 26,
+                  borderRadius: '50%',
+                  background: '#E8EDE8',
+                  color: '#344E41',
+                  fontSize: '0.74rem',
+                  fontWeight: 600,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center'
                 }}
-                title="Mute / Unmute operator mic"
               >
-                <Mic size={14} color="#334155" />
-              </button>
+                {operatorSession.name.charAt(0)}
+              </span>
+              <span style={{ fontSize: '0.78rem', fontWeight: 500, color: '#222925' }}>Operator</span>
+              <ChevronDown size={13} color="#5C6560" />
+            </button>
 
-              <button
-                disabled={!hasInput}
+            {showNotifMenu && (
+              <div
                 style={{
-                  background: '#ffffff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '4px',
-                  padding: '6px 12px',
-                  fontSize: '0.74rem',
-                  fontWeight: 700,
-                  color: hasInput ? '#0f172a' : '#94a3b8',
-                  cursor: hasInput ? 'pointer' : 'not-allowed'
+                  position: 'absolute',
+                  top: '46px',
+                  right: '110px',
+                  width: '280px',
+                  background: '#FFFFFF',
+                  border: '1px solid rgba(31,40,35,0.12)',
+                  borderRadius: '14px',
+                  boxShadow: '0 12px 30px rgba(28,36,32,0.12)',
+                  padding: '12px',
+                  zIndex: 40
                 }}
               >
-                Transfer
-              </button>
-
-              <button
-                onClick={handleEscalateToP1}
-                disabled={effectiveUrgency === 'CRITICAL'}
-                style={{
-                  background: '#ffffff',
-                  border: '1px solid #f87171',
-                  color: '#dc2626',
-                  borderRadius: '4px',
-                  padding: '6px 12px',
-                  fontSize: '0.74rem',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  opacity: effectiveUrgency === 'CRITICAL' ? 0.6 : 1
-                }}
-              >
-                Escalate to P1
-              </button>
-
-              {!isCallEnded ? (
-                <button
-                  onClick={() => setIsCallEnded(true)}
-                  disabled={!hasInput}
-                  style={{
-                    background: hasInput ? '#dc2626' : '#94a3b8',
-                    border: 'none',
-                    color: '#ffffff',
-                    borderRadius: '4px',
-                    padding: '6px 14px',
-                    fontSize: '0.74rem',
-                    fontWeight: 800,
-                    cursor: hasInput ? 'pointer' : 'default'
-                  }}
-                >
-                  End call
-                </button>
-              ) : (
-                <button
-                  onClick={() => {
-                    setIsCallEnded(false);
-                    setCallDuration(0);
-                  }}
-                  style={{
-                    background: '#16a34a',
-                    border: 'none',
-                    color: '#ffffff',
-                    borderRadius: '4px',
-                    padding: '6px 14px',
-                    fontSize: '0.74rem',
-                    fontWeight: 800,
-                    cursor: 'pointer'
-                  }}
-                >
-                  New call
-                </button>
-              )}
-
-              {/* Citizen Emergency Contact (Guardian SOS) 1-Tap Trigger */}
-              {emergencyContacts[0] && (
-                <button
-                  onClick={() => {
-                    if (activeReport) {
-                      emergencyContactService.dispatchUnifiedAlert(emergencyContacts[0], activeReport);
-                    }
-                  }}
-                  style={{
-                    background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '4px',
-                    padding: '6px 10px',
-                    fontSize: '0.72rem',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    boxShadow: '0 1px 3px rgba(5, 150, 105, 0.3)'
-                  }}
-                  title="Dispatch CAD alert directly to WhatsApp & SMS in 1 tap"
-                >
-                  <Zap size={12} />
-                  <span>1-Tap SOS Contact</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Situation Strip (Dynamically Populated from Real Caller Input) */}
-          <div className="cad-situation-strip">
-            <div className="cad-situation-tile">
-              <span className="sit-lbl">SITUATION</span>
-              <span className="sit-val" style={{ color: hasInput ? '#2563eb' : '#64748b' }}>
-                Danger now <strong style={{ color: hasInput ? '#1d4ed8' : '#64748b' }}>{hasInput ? (triage?.threats[0] || 'Active') : 'Standby'}</strong>
-              </span>
-            </div>
-            <div className="cad-situation-tile">
-              <span className="sit-lbl">Location</span>
-              <span className="sit-val" style={{ color: isLocationConfirmed ? '#16a34a' : '#ea580c' }}>
-                {isLocationConfirmed ? 'GPS Locked' : 'Area only'}
-              </span>
-            </div>
-            <div className="cad-situation-tile">
-              <span className="sit-lbl">Weapon</span>
-              <span className="sit-val" style={{ color: weaponEv ? '#dc2626' : '#64748b', fontWeight: weaponEv ? 800 : 600 }}>
-                {weaponEv ? `${weaponEv.quoteHinglish} · detected` : 'None detected'}
-              </span>
-            </div>
-            <div className="cad-situation-tile">
-              <span className="sit-lbl">Injury</span>
-              <span className="sit-val" style={{ color: injuryEv ? '#dc2626' : '#64748b', fontWeight: injuryEv ? 800 : 600 }}>
-                {injuryEv ? injuryEv.label : 'None reported'}
-              </span>
-            </div>
-            <div className="cad-situation-tile">
-              <span className="sit-lbl">Children</span>
-              <span className="sit-val" style={{ color: triage?.childrenAtRisk?.detected ? '#ea580c' : '#64748b', fontWeight: triage?.childrenAtRisk?.detected ? 800 : 600 }}>
-                {triage?.childrenAtRisk?.detected ? 'Present · at risk' : 'Unconfirmed'}
-              </span>
-            </div>
-            <div className="cad-situation-tile">
-              <span className="sit-lbl">Can speak freely</span>
-              <span className="sit-val" style={{ color: hasInput && !triage?.callerConstraints?.canSpeakFreely ? '#dc2626' : '#16a34a', fontWeight: 800 }}>
-                {!hasInput ? 'Awaiting input' : !triage?.callerConstraints?.canSpeakFreely ? 'No · coded / whisper' : 'Yes · open'}
-              </span>
-            </div>
-          </div>
-
-          {/* 3-Column Body Layout */}
-          <div className="cad-console-page-layout">
-            {/* COLUMN 1: QUEUE */}
-            <aside className="cad-queue-column">
-              <div style={{ padding: '8px 10px 4px', fontSize: '0.74rem', fontWeight: 800, color: '#0f172a', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>QUEUE · {hasInput ? '1' : '0'}</span>
-                <div style={{ display: 'flex', gap: '3px' }}>
-                  <button
-                    onClick={() => setQueueFilter('all')}
-                    style={{
-                      background: queueFilter === 'all' ? '#0f172a' : '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      color: queueFilter === 'all' ? '#ffffff' : '#475569',
-                      padding: '2px 7px',
-                      borderRadius: '3px',
-                      fontSize: '0.64rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    All
-                  </button>
-                  <button
-                    onClick={() => setQueueFilter('p1p2')}
-                    style={{
-                      background: queueFilter === 'p1p2' ? '#0f172a' : '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      color: queueFilter === 'p1p2' ? '#ffffff' : '#475569',
-                      padding: '2px 7px',
-                      borderRadius: '3px',
-                      fontSize: '0.64rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    P1–P2
-                  </button>
-                  <button
-                    onClick={() => setQueueFilter('coded')}
-                    style={{
-                      background: queueFilter === 'coded' ? '#0f172a' : '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      color: queueFilter === 'coded' ? '#ffffff' : '#475569',
-                      padding: '2px 7px',
-                      borderRadius: '3px',
-                      fontSize: '0.64rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Coded
-                  </button>
+                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#5C6560', marginBottom: '8px' }}>
+                  RECENT ACTIVITY
                 </div>
-              </div>
-
-              {/* Calls List */}
-              <div className="queue-items-scroll">
-                {/* Active Inbound Call */}
-                <div
-                  className={`queue-card-181 ${selectedCallId === reportCode ? 'active' : ''}`}
-                  onClick={() => setSelectedCallId(reportCode)}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span
-                      style={{
-                        background: !hasInput
-                          ? '#64748b'
-                          : effectiveUrgency === 'CRITICAL'
-                          ? '#dc2626'
-                          : effectiveUrgency === 'SEVERE'
-                          ? '#ea580c'
-                          : effectiveUrgency === 'MODERATE'
-                          ? '#d97706'
-                          : '#16a34a',
-                        color: 'white',
-                        fontSize: '0.62rem',
-                        fontWeight: 800,
-                        padding: '1px 5px',
-                        borderRadius: '2px'
-                      }}
-                    >
-                      {!hasInput ? 'STANDBY' : effectiveUrgency === 'CRITICAL' ? 'P1' : effectiveUrgency === 'SEVERE' ? 'P2' : effectiveUrgency === 'MODERATE' ? 'P3' : 'P4'}{' '}
-                      {reportCode}
-                    </span>
-                    <span style={{ color: hasInput ? '#16a34a' : '#64748b', fontSize: '0.65rem', fontWeight: 700 }}>
-                      {formatDuration(callDuration)}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.66rem', color: '#1e293b', marginTop: '2px', fontWeight: hasInput ? 700 : 500 }}>
-                    {hasInput ? (rawCallerText.slice(0, 42) + (rawCallerText.length > 42 ? '…' : '')) : 'Inbound channel listening on standby...'}
-                  </div>
-                  <div style={{ fontSize: '0.6rem', color: hasInput && !triage?.callerConstraints?.canSpeakFreely ? '#dc2626' : '#2563eb', fontWeight: 700 }}>
-                    {hasInput ? (!triage?.callerConstraints?.canSpeakFreely ? 'Coded call flagged · Live' : 'Live Connected · Operator OP-07') : 'Ready for caller input'}
-                  </div>
-                </div>
-
-                {!hasInput && (
-                  <div style={{ padding: '24px 10px', textAlign: 'center', color: '#64748b', fontSize: '0.66rem' }}>
-                    No other distress calls in queue. Channels ready for inbound transmissions.
-                  </div>
-                )}
-              </div>
-
-              {/* Bottom Priority Badges Row */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', padding: '6px 8px', borderTop: '1px solid #cbd5e1', gap: '4px', textAlign: 'center', background: '#f8fafc' }}>
-                <div style={{ padding: '2px' }}>
-                  <span style={{ fontSize: '0.84rem', fontWeight: 900, color: effectiveUrgency === 'CRITICAL' && hasInput ? '#dc2626' : '#94a3b8' }}>
-                    {effectiveUrgency === 'CRITICAL' && hasInput ? 1 : 0}
-                  </span>
-                  <span style={{ fontSize: '0.6rem', color: '#64748b', marginLeft: '3px' }}>P1</span>
-                </div>
-                <div style={{ padding: '2px' }}>
-                  <span style={{ fontSize: '0.84rem', fontWeight: 900, color: effectiveUrgency === 'SEVERE' && hasInput ? '#ea580c' : '#94a3b8' }}>
-                    {effectiveUrgency === 'SEVERE' && hasInput ? 1 : 0}
-                  </span>
-                  <span style={{ fontSize: '0.6rem', color: '#64748b', marginLeft: '3px' }}>P2</span>
-                </div>
-                <div style={{ padding: '2px' }}>
-                  <span style={{ fontSize: '0.84rem', fontWeight: 900, color: effectiveUrgency === 'MODERATE' && hasInput ? '#d97706' : '#94a3b8' }}>
-                    {effectiveUrgency === 'MODERATE' && hasInput ? 1 : 0}
-                  </span>
-                  <span style={{ fontSize: '0.6rem', color: '#64748b', marginLeft: '3px' }}>P3</span>
-                </div>
-                <div style={{ padding: '2px' }}>
-                  <span style={{ fontSize: '0.84rem', fontWeight: 900, color: effectiveUrgency === 'LOW' && hasInput ? '#16a34a' : '#94a3b8' }}>
-                    {effectiveUrgency === 'LOW' && hasInput ? 1 : 0}
-                  </span>
-                  <span style={{ fontSize: '0.6rem', color: '#64748b', marginLeft: '3px' }}>P4</span>
-                </div>
-              </div>
-            </aside>
-
-            {/* COLUMN 2: LIVE TRANSCRIPT & NEXT SAFE QUESTION */}
-            <main className="cad-active-call-column">
-              {/* Live Transcript Box */}
-              <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#0f172a' }}>LIVE TRANSCRIPT</span>
-                    <span style={{ fontSize: '0.66rem', color: '#64748b' }}>hi-IN · saarika v2 · streaming</span>
-                  </div>
-                  {hasInput && !triage?.callerConstraints?.canSpeakFreely && (
-                    <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#dc2626', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <Radio size={12} />
-                      <span>WHISPER MODE</span>
-                    </span>
-                  )}
-                </div>
-
-                {/* Real Live Transcript Entries */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.74rem', lineHeight: 1.45, color: '#1e293b', minHeight: '120px' }}>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>00:00:00</span>
-                    <span style={{ color: '#64748b', fontWeight: 800, width: '54px' }}>SYSTEM</span>
-                    <span>CAD Inbound Session connected · {extractedLocation || 'Delhi CRC Network'} · ASR active</span>
-                  </div>
-
-                  {!hasInput ? (
-                    <div style={{ padding: '24px 10px', textAlign: 'center', color: '#64748b', fontStyle: 'italic', background: '#f8fafc', borderRadius: '4px', border: '1px dashed #cbd5e1', marginTop: '6px' }}>
-                      🎙️ Waiting for caller input. When the citizen speaks, whispers, or types a message on the smartphone, their live transcript and detected distress signals will appear here in real time.
-                    </div>
-                  ) : (
-                    <>
-                      {/* Whisper / Duress Audio Signal if detected */}
-                      {!triage?.callerConstraints?.canSpeakFreely && (
-                        <div style={{ display: 'flex', gap: '8px', color: '#7c3aed', fontStyle: 'italic' }}>
-                          <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>AUDIO</span>
-                          <span style={{ fontWeight: 800, width: '54px' }}>SENSOR</span>
-                          <span>Voice drops to whisper / restricted speech detected</span>
-                        </div>
-                      )}
-
-                      {/* Caller Actual Statement with Highlighted Evidence Keywords */}
-                      <div style={{ display: 'flex', gap: '8px', background: '#f8fafc', padding: '6px 8px', borderRadius: '4px', border: '1px solid #e2e8f0' }}>
-                        <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>LIVE</span>
-                        <span style={{ color: '#dc2626', fontWeight: 800, width: '54px' }}>CALLER</span>
-                        <span style={{ flex: 1 }}>
-                          {(() => {
-                            const parsed = parseEmergencyKeywords(rawCallerText);
-                            if (!parsed.segments.length) return rawCallerText;
-                            return (
-                              <span>
-                                {parsed.segments.map((seg, i) =>
-                                  seg.isKeyword ? (
-                                    <mark
-                                      key={i}
-                                      style={{
-                                        background: seg.badgeColor || '#dc2626',
-                                        color: '#ffffff',
-                                        padding: '1px 5px',
-                                        borderRadius: '3px',
-                                        fontWeight: 800,
-                                        fontSize: '0.72rem',
-                                        margin: '0 2px'
-                                      }}
-                                      title={seg.label}
-                                    >
-                                      {seg.text}
-                                    </mark>
-                                  ) : (
-                                    <span key={i}>{seg.text}</span>
-                                  )
-                                )}
-                              </span>
-                            );
-                          })()}
-                        </span>
-                      </div>
-
-                      {/* Device Tap Response if Citizen Answered */}
-                      {selectedAnswer && (
-                        <div style={{ display: 'flex', gap: '8px', color: '#16a34a' }}>
-                          <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>DEVICE</span>
-                          <span style={{ fontWeight: 800, width: '54px' }}>TAP</span>
-                          <span>Response: <strong>{selectedAnswer === 'Haan' ? 'HAAN (YES)' : selectedAnswer === 'Nahi' ? 'NAHI (NO)' : 'NO RESPONSE (SILENT)'}</strong></span>
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {notesList.map((note, idx) => (
-                    <div key={idx} style={{ display: 'flex', gap: '8px', color: '#0284c7' }}>
-                      <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>NOTE</span>
-                      <span style={{ fontWeight: 800, width: '54px' }}>OP-07</span>
-                      <span>{note}</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
+                  {(activeReport?.auditTrail || []).slice(-4).reverse().map((ev) => (
+                    <div key={ev.id} style={{ fontSize: '0.72rem', padding: '6px', background: '#FCFBF7', borderRadius: '8px' }}>
+                      <div style={{ fontWeight: 700, color: '#222925' }}>{ev.action.replace(/_/g, ' ')}</div>
+                      <div style={{ fontSize: '0.66rem', color: '#5C6560' }}>{ev.details}</div>
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
 
-                {/* Add / correct a line row */}
-                <div style={{ display: 'flex', gap: '6px', marginTop: '6px', borderTop: '1px solid #f1f5f9', paddingTop: '8px' }}>
-                  <input
-                    type="text"
-                    value={manualNote}
-                    onChange={(e) => setManualNote(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleAddManualNote();
-                    }}
-                    placeholder="Add or correct a line..."
-                    style={{
-                      flex: 1,
-                      background: '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '4px',
-                      padding: '6px 10px',
-                      fontSize: '0.74rem',
-                      outline: 'none',
-                      color: '#0f172a'
-                    }}
-                  />
-                  <button
-                    onClick={handleAddManualNote}
-                    style={{
-                      background: '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '4px',
-                      padding: '6px 14px',
-                      fontSize: '0.74rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      color: '#0f172a'
-                    }}
-                  >
-                    Add
-                  </button>
+            {showOperatorMenu && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '46px',
+                  right: 0,
+                  width: '230px',
+                  background: '#FFFFFF',
+                  border: '1px solid rgba(31,40,35,0.12)',
+                  borderRadius: '14px',
+                  boxShadow: '0 12px 30px rgba(28,36,32,0.12)',
+                  padding: '12px',
+                  zIndex: 40
+                }}
+              >
+                <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#222925' }}>{operatorSession.name}</div>
+                <div style={{ fontSize: '0.72rem', color: '#5C6560', marginTop: '2px' }}>
+                  {operatorSession.badge} · {operatorSession.station}
+                </div>
+                <div style={{ marginTop: '8px', fontSize: '0.7rem', fontWeight: 700, color: '#588157' }}>
+                  ● On Duty ({operatorSession.role.replace('_', ' ')})
                 </div>
               </div>
+            )}
+          </div>
+        </header>
 
-              {/* NEXT SAFE QUESTION Box */}
-              <div className="safesignal-box-181">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#1d4ed8' }}>NEXT SAFE QUESTION</span>
-                    <span style={{ fontSize: '0.66rem', color: '#64748b' }}>
-                      {hasInput ? (questions && questions[0] ? `targets: ${questions[0].category.replace(/_/g, ' ')}` : 'targets: danger assessment') : 'awaiting caller statement'}
+        {/* ======================================================== */}
+        {/* TAB 1: DASHBOARD (REFERENCE MAIN WORKSPACE)              */}
+        {/* ======================================================== */}
+        {activeTab === 'console' && (
+          <div className="sm-cad-body-scroll">
+            {/* Clean Greeting Row matching IMAGE 1 */}
+            <div>
+              <h1 style={{ fontSize: '1.52rem', fontWeight: 600, letterSpacing: '-0.02em', margin: 0, color: '#1F2823' }}>
+                {getTimeGreeting()}
+              </h1>
+              <p style={{ fontSize: '0.82rem', color: '#5C6560', margin: '3px 0 0', fontWeight: 400 }}>
+                Here’s what’s happening with SAATHI today.
+              </p>
+            </div>
+
+            {/* 3 Soft Pastel Summary Indicators */}
+            <div className="sm-kpi-grid">
+              <button type="button" onClick={() => setActiveTab('incidents')} className="sm-kpi-card coral">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: '50%',
+                      background: '#FF6F59',
+                      color: '#FFFFFF',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0
+                    }}
+                  >
+                    <AlertCircle size={18} strokeWidth={2.2} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '1.28rem', fontWeight: 700, color: '#1F2823', lineHeight: 1.1 }}>
+                      {hasInput ? Math.max(1, allReports.length) : allReports.length || 0}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#5C6560', fontWeight: 500 }}>Active Incidents</div>
+                  </div>
+                </div>
+                <ChevronRight size={15} color="#7B8580" />
+              </button>
+
+              <button type="button" onClick={() => setActiveTab('livemap')} className="sm-kpi-card sage">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: '50%',
+                      background: '#588157',
+                      color: '#FFFFFF',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0
+                    }}
+                  >
+                    <MapPin size={17} strokeWidth={2.1} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '1.28rem', fontWeight: 700, color: '#1F2823', lineHeight: 1.1 }}>
+                      {nearbyServices.length > 0 ? nearbyServices.length : 12}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#5C6560', fontWeight: 500 }}>Total Locations</div>
+                  </div>
+                </div>
+                <ChevronRight size={15} color="#7B8580" />
+              </button>
+
+              <button type="button" onClick={() => setActiveTab('resources')} className="sm-kpi-card sand">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: '50%',
+                      background: 'rgba(34, 41, 37, 0.08)',
+                      color: '#2F3632',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0
+                    }}
+                  >
+                    <Users size={17} strokeWidth={2} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '1.28rem', fontWeight: 700, color: '#1F2823', lineHeight: 1.1 }}>
+                      8
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#5C6560', fontWeight: 500 }}>Responders Active</div>
+                  </div>
+                </div>
+                <ChevronRight size={15} color="#7B8580" />
+              </button>
+            </div>
+
+            {/* Balanced ~62% / ~38% Dashboard Grid */}
+            <div className="sm-dashboard-grid">
+              {/* LEFT: Prominent Active Incident Workspace */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', minHeight: 0 }}>
+                <div className="sm-incident-panel">
+                  <div className="sm-incident-header-band">
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <h2 style={{ fontSize: '1.02rem', fontWeight: 600, margin: 0, color: '#1F2823', letterSpacing: '-0.01em' }}>
+                          Active Incident
+                        </h2>
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 600,
+                            color: '#4F5B55',
+                            background: '#EAEFE8',
+                            padding: '2px 7px',
+                            borderRadius: '5px',
+                            fontVariantNumeric: 'tabular-nums'
+                          }}
+                        >
+                          {reportCode}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.74rem', color: '#5C6560', marginTop: '4px' }}>
+                        <MapPin size={12} color="#588157" />
+                        <span>{extractedLocation || 'Paschim Vihar, New Delhi'}</span>
+                        <span>•</span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {hasInput ? `${formatDuration(callDuration)} active` : 'Standby'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`saathi-badge ${
+                        effectiveUrgency === 'CRITICAL'
+                          ? 'p1'
+                          : effectiveUrgency === 'SEVERE'
+                          ? 'p2'
+                          : effectiveUrgency === 'MODERATE'
+                          ? 'p3'
+                          : 'p4'
+                      }`}
+                      title={safetyFloor?.active ? `Urgency floor locked: ${safetyFloor.ruleName}` : undefined}
+                    >
+                      {safetyFloor?.active ? `${urgencyBadgeLabel} · Locked` : urgencyBadgeLabel}
                     </span>
                   </div>
-                  <span style={{ fontSize: '0.66rem', color: '#16a34a', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '3px' }}>
-                    <Check size={12} strokeWidth={3} />
-                    <span>SafeSignal 10/10</span>
-                  </span>
-                </div>
 
-                {/* Question Prompt */}
-                <div>
-                  <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#0f172a' }}>
-                    {!hasInput ? (
-                      '“Awaiting citizen input to determine first safety question”'
-                    ) : questions && questions[0] ? (
-                      `“${questions[0].hinglishText || questions[0].questionText}”`
-                    ) : (
-                      '“Kya aap abhi khatre mein hain?”'
-                    )}
-                  </div>
-                  <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: '2px' }}>
-                    {hasInput ? 'One silent tap question for caller phone' : 'SafeSignal evaluates incoming statements before generating safe binary questions.'}
-                  </div>
-                </div>
+                  <div className="sm-incident-body">
+                    {/* Distinct Tinted Live Transcript Strip */}
+                    <div
+                      className={`sm-transcript-strip ${hasInput && !triage?.callerConstraints?.canSpeakFreely ? 'coded' : ''}`}
+                      style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <Activity size={14} color={hasInput && !triage?.callerConstraints?.canSpeakFreely ? '#D97706' : '#588157'} />
+                          <span style={{ fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase', color: hasInput && !triage?.callerConstraints?.canSpeakFreely ? '#92400E' : '#344E41' }}>
+                            Live Transcript
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          {hasInput && !triage?.callerConstraints?.canSpeakFreely && (
+                            <span style={{ fontSize: '0.64rem', fontWeight: 700, color: '#92400E', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                              <Radio size={11} /> Coded / Whisper
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setShowTranscriptNoteInput((v) => !v)}
+                            style={{ background: 'none', border: 'none', color: '#344E41', fontSize: '0.68rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                          >
+                            {showTranscriptNoteInput ? 'Close' : '+ Note'}
+                          </button>
+                        </div>
+                      </div>
 
-                {/* Buttons Row */}
-                {hasInput && (
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <button
-                      onClick={() => {
-                        alert('Speaking question aloud to caller on audio line.');
-                      }}
+                      <div style={{ fontSize: '0.84rem', color: hasInput ? '#1F2823' : '#505C56', lineHeight: 1.45, fontStyle: hasInput ? 'normal' : 'italic' }}>
+                        {hasInput ? (
+                          <HighlightedEmergencyText text={`“${rawCallerText}”`} />
+                        ) : (
+                          '“Listening on standby — speak or type on the Citizen Phone to stream live transcript.”'
+                        )}
+                      </div>
+
+                      {notesList.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                          {notesList.map((n, i) => (
+                            <span key={i} style={{ fontSize: '0.66rem', background: '#FFFFFF', color: '#344E41', padding: '2px 7px', borderRadius: '5px' }}>
+                              Note: {n}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {showTranscriptNoteInput && (
+                        <div style={{ display: 'flex', gap: '6px', paddingTop: '4px' }}>
+                          <input
+                            type="text"
+                            value={manualNote}
+                            onChange={(e) => setManualNote(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleAddManualNote();
+                            }}
+                            placeholder="Add operator correction or note…"
+                            style={{
+                              flex: 1,
+                              background: '#FFFFFF',
+                              border: '1px solid rgba(34,41,37,0.14)',
+                              borderRadius: '7px',
+                              padding: '5px 9px',
+                              fontSize: '0.72rem',
+                              outline: 'none'
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddManualNote}
+                            className="saathi-btn saathi-btn-primary"
+                            style={{ padding: '5px 10px', fontSize: '0.7rem' }}
+                          >
+                            Add
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Prominent Expanding Tactical Map Preview */}
+                    <div
                       style={{
-                        background: '#ffffff',
-                        border: '1px solid #cbd5e1',
-                        color: '#0f172a',
-                        padding: '5px 12px',
-                        borderRadius: '4px',
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        cursor: 'pointer'
+                        position: 'relative',
+                        flex: 1,
+                        minHeight: '220px',
+                        borderRadius: '10px',
+                        overflow: 'hidden',
+                        border: '1px solid rgba(88,129,87,0.18)'
                       }}
                     >
-                      Read aloud
+                      <TacticalEmergencyMap
+                        callerCoords={callerCoords}
+                        locationAddress={extractedLocation || 'Paschim Vihar, New Delhi'}
+                        nearbyServices={nearbyServices}
+                        policeDispatched={isPoliceDispatched}
+                        medicalDispatched={agencies?.medical?.status === 'DISPATCHED'}
+                        accuracyMeters={activeReport?.location?.accuracyMeters || (isExtractedFromSpeech ? 1500 : 20)}
+                        locationSource={activeReport?.location?.source || (isExtractedFromSpeech ? 'speech_extracted' : 'live_gps')}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('livemap')}
+                        style={{
+                          position: 'absolute',
+                          top: '10px',
+                          right: '10px',
+                          zIndex: 500,
+                          background: 'rgba(255,255,255,0.96)',
+                          border: '1px solid rgba(34,41,37,0.14)',
+                          borderRadius: '7px',
+                          padding: '5px 11px',
+                          fontSize: '0.7rem',
+                          fontWeight: 600,
+                          color: '#1F2823',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          boxShadow: '0 2px 8px rgba(34,41,37,0.10)'
+                        }}
+                      >
+                        <span>View on Map</span>
+                        <ChevronRight size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Distinct Footer Band: Timeline + Safety Disclosure Bar */}
+                  <div className="sm-incident-timeline-band">
+                    <div style={{ position: 'relative', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', paddingBottom: '10px' }}>
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: '9px',
+                          left: '12.5%',
+                          right: '12.5%',
+                          height: '2px',
+                          background: 'rgba(88, 129, 87, 0.24)',
+                          zIndex: 0
+                        }}
+                      />
+                      {[
+                        { title: 'Alert', time: alertTime, done: true },
+                        { title: 'Operator Connected', time: activeReport?.lifecycleState === 'acknowledged' || isPoliceDispatched ? alertTime : 'Pending', done: activeReport?.lifecycleState === 'acknowledged' || isPoliceDispatched },
+                        { title: 'Location Shared', time: isLocationLocked ? alertTime : 'Pending', done: isLocationLocked },
+                        { title: isPoliceDispatched ? 'Unit Dispatched' : 'In Progress', time: isPoliceDispatched ? 'Dispatched' : '', done: isPoliceDispatched, active: !isPoliceDispatched }
+                      ].map((step, idx) => (
+                        <div key={idx} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', position: 'relative', zIndex: 1 }}>
+                          <div
+                            style={{
+                              width: 20,
+                              height: 20,
+                              borderRadius: '50%',
+                              background: step.done ? '#588157' : '#FFFFFF',
+                              border: step.active ? '2.5px solid #FF6F59' : step.done ? 'none' : '1.5px solid #C5CEC9',
+                              color: '#FFFFFF',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              marginBottom: '5px'
+                            }}
+                          >
+                            {step.done ? <Check size={11} strokeWidth={3} /> : step.active ? <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#FF6F59' }} /> : null}
+                          </div>
+                          <div style={{ fontSize: '0.69rem', fontWeight: step.active ? 700 : 500, color: '#1F2823', lineHeight: 1.2 }}>{step.title}</div>
+                          {step.time && <div style={{ fontSize: '0.62rem', color: '#6E7873', marginTop: '1px', fontVariantNumeric: 'tabular-nums' }}>{step.time}</div>}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div style={{ borderTop: '1px solid rgba(34,41,37,0.07)', paddingTop: '9px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setShowExpandedTriage((v) => !v)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: hasInput && !triage?.callerConstraints?.canSpeakFreely ? '#92400E' : '#344E41',
+                          fontSize: '0.73rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          padding: 0,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px'
+                        }}
+                      >
+                        <span>
+                          {showExpandedTriage
+                            ? 'Hide Triage, SafeSignal & Handoff Controls'
+                            : 'Open Triage, SafeSignal, Evidence & Handoff Controls'}
+                        </span>
+                        {hasInput && !triage?.callerConstraints?.canSpeakFreely && !showExpandedTriage && (
+                          <span className="saathi-badge p2" style={{ fontSize: '0.6rem', padding: '1px 6px' }}>Coded Alert</span>
+                        )}
+                        {showExpandedTriage ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      </button>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {onAcknowledgeReport && (
+                          <button
+                            type="button"
+                            onClick={onAcknowledgeReport}
+                            style={{
+                              background: activeReport?.lifecycleState === 'acknowledged' ? '#E1ECE7' : '#FFFFFF',
+                              border: '1px solid rgba(88,129,87,0.28)',
+                              color: '#2C4639',
+                              borderRadius: '6px',
+                              padding: '4px 10px',
+                              fontSize: '0.68rem',
+                              fontWeight: 600,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {activeReport?.lifecycleState === 'acknowledged' ? '✓ Ack' : 'Acknowledge'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleEscalateToP1}
+                          disabled={effectiveUrgency === 'CRITICAL'}
+                          style={{
+                            background: '#FCE6E1',
+                            border: '1px solid rgba(255,111,89,0.35)',
+                            color: '#A62B19',
+                            borderRadius: '6px',
+                            padding: '4px 10px',
+                            fontSize: '0.68rem',
+                            fontWeight: 600,
+                            cursor: effectiveUrgency === 'CRITICAL' ? 'default' : 'pointer',
+                            opacity: effectiveUrgency === 'CRITICAL' ? 0.65 : 1
+                          }}
+                        >
+                          {effectiveUrgency === 'CRITICAL' ? 'P1 Locked' : 'Escalate P1'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Expandable Full SafeSignal + Deterministic Engine Safety Panel */}
+                {showExpandedTriage && (
+                  <>
+                    <div className="sm-card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                        <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#222925' }}>
+                          SafeSignal — Binary Caller Prompter
+                        </span>
+                        <span className="saathi-badge p4">10/10 Rules Enforced</span>
+                      </div>
+                      <div style={{ fontSize: '0.86rem', fontWeight: 600, color: '#222925' }}>
+                        {!hasInput
+                          ? '“Awaiting caller input to suggest first safe binary question”'
+                          : questions && questions[0]
+                          ? `“${questions[0].hinglishText || questions[0].questionText}”`
+                          : '“Kya aap abhi khatre mein hain?”'}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleSafeSignalSelect('Haan')}
+                          style={{
+                            background: selectedAnswer === 'Haan' ? '#FFF0ED' : '#FCFBF7',
+                            border: selectedAnswer === 'Haan' ? '1.5px solid #FF6F59' : '1px solid rgba(34,41,37,0.1)',
+                            borderRadius: '8px',
+                            padding: '7px 9px',
+                            textAlign: 'left',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#B53523' }}>[Y] Haan</div>
+                          <div style={{ fontSize: '0.62rem', color: '#5C6560' }}>Escalate P1</div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSafeSignalSelect('Nahi')}
+                          style={{
+                            background: selectedAnswer === 'Nahi' ? '#EDF3F1' : '#FCFBF7',
+                            border: selectedAnswer === 'Nahi' ? '1.5px solid #588157' : '1px solid rgba(34,41,37,0.1)',
+                            borderRadius: '8px',
+                            padding: '7px 9px',
+                            textAlign: 'left',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#344E41' }}>[N] Nahi</div>
+                          <div style={{ fontSize: '0.62rem', color: '#5C6560' }}>Hold &amp; monitor</div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSafeSignalSelect('NoAnswer')}
+                          style={{
+                            background: selectedAnswer === 'NoAnswer' ? '#EBE7D5' : '#FCFBF7',
+                            border: '1px solid rgba(34,41,37,0.1)',
+                            borderRadius: '8px',
+                            padding: '7px 9px',
+                            textAlign: 'left',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#222925' }}>[S] Silent</div>
+                          <div style={{ fontSize: '0.62rem', color: '#5C6560' }}>Retry in 20s</div>
+                        </button>
+                      </div>
+                      {questions && questions.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '4px', borderTop: '1px solid #EEF0E7' }}>
+                          <div style={{ fontSize: '0.64rem', fontWeight: 700, color: '#737B73', letterSpacing: '0.03em' }}>
+                            SAFESIGNAL QUEUE ({questions.length})
+                          </div>
+                          {questions.map((q) => (
+                            <div
+                              key={q.id}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: '8px',
+                                background: '#FCFBF7',
+                                border: '1px solid #E5E5DA',
+                                borderRadius: '7px',
+                                padding: '6px 9px',
+                                fontSize: '0.72rem'
+                              }}
+                            >
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 600, color: '#26352D' }}>{q.hinglishText || q.questionText}</div>
+                                <div style={{ fontSize: '0.62rem', color: '#737B73' }}>
+                                  Status: {q.status.replace(/_/g, ' ')}{q.callerAnswer ? ` · Reply: ${q.callerAnswer}` : ''}
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', gap: '5px', flexShrink: 0 }}>
+                                {q.status === 'suggested' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onApproveQuestion(q.id)}
+                                    className="saathi-btn saathi-btn-outline"
+                                    style={{ padding: '3px 8px', fontSize: '0.64rem' }}
+                                  >
+                                    Approve
+                                  </button>
+                                )}
+                                {(q.status === 'suggested' || q.status === 'approved') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSendToCaller(q.id)}
+                                    className="saathi-btn saathi-btn-primary"
+                                    style={{ padding: '3px 8px', fontSize: '0.64rem' }}
+                                  >
+                                    Send
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', paddingTop: '4px' }}>
+                        <span style={{ fontSize: '0.66rem', fontWeight: 600, padding: '2px 8px', borderRadius: '5px', background: '#FCFBF7', color: '#222925' }}>
+                          Weapon: {weaponEv ? weaponEv.quoteHinglish : 'None'}
+                        </span>
+                        <span style={{ fontSize: '0.66rem', fontWeight: 600, padding: '2px 8px', borderRadius: '5px', background: '#FCFBF7', color: '#222925' }}>
+                          Injury: {injuryEv ? injuryEv.label : 'None'}
+                        </span>
+                        <span style={{ fontSize: '0.66rem', fontWeight: 600, padding: '2px 8px', borderRadius: '5px', background: '#FCFBF7', color: '#222925' }}>
+                          Children: {triage?.childrenAtRisk?.detected ? 'At Risk' : 'Unconfirmed'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <TriageSafetyInsights
+                      rawCallerText={rawCallerText}
+                      extractedLocation={extractedLocation}
+                      triage={triage}
+                      agencies={agencies}
+                      activeReport={activeReport}
+                      reportCode={reportCode}
+                      onOverridePriority={onOverridePriority}
+                      onSendCustomQuestion={onSendCustomQuestion}
+                      onOpenContinuity={() => setIsContinuityModalOpen(true)}
+                    />
+                  </>
+                )}
+              </div>
+
+              {/* RIGHT COLUMN: QUICK ACTIONS, NEARBY RESOURCES & SAFETY STATUS */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <div className="sm-card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <h3 style={{ fontSize: '0.92rem', fontWeight: 600, margin: 0, color: '#1F2823' }}>Quick Actions</h3>
+                  <div className="sm-quick-actions-grid">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAcknowledgeReport?.();
+                        onDispatchAgency('police');
+                      }}
+                      className="sm-quick-tile"
+                    >
+                      <span className="sm-quick-tile-icon">
+                        <Phone size={15} strokeWidth={1.9} />
+                      </span>
+                      <span>Call 181</span>
                     </button>
 
                     <button
+                      type="button"
                       onClick={() => {
                         if (questions && questions[0] && onSendCustomQuestion) {
                           onSendCustomQuestion(questions[0].hinglishText || questions[0].questionText);
                           setIsCustomQuestionSent(true);
                           setTimeout(() => setIsCustomQuestionSent(false), 3000);
+                        } else if (onSendCustomQuestion) {
+                          onSendCustomQuestion('Kya aap abhi safe hain? (Haan / Nahi)');
+                          setIsCustomQuestionSent(true);
+                          setTimeout(() => setIsCustomQuestionSent(false), 3000);
                         }
                       }}
-                      style={{
-                        background: '#2563eb',
-                        border: 'none',
-                        color: '#ffffff',
-                        padding: '5px 14px',
-                        borderRadius: '4px',
-                        fontSize: '0.72rem',
-                        fontWeight: 800,
-                        cursor: 'pointer'
-                      }}
+                      className="sm-quick-tile"
                     >
-                      Send to caller's phone
-                    </button>
-                  </div>
-                )}
-
-                {/* 3 Decision Cards */}
-                <div className="decision-3-grid">
-                  <div
-                    onClick={() => handleSafeSignalSelect('Haan')}
-                    className="btn-operator-decision"
-                    style={{
-                      background: selectedAnswer === 'Haan' ? '#fee2e2' : '#ffffff',
-                      borderColor: selectedAnswer === 'Haan' ? '#dc2626' : '#cbd5e1',
-                      cursor: hasInput ? 'pointer' : 'default'
-                    }}
-                  >
-                    <div>
-                      <strong style={{ color: '#dc2626' }}>[Y] Haan</strong>
-                    </div>
-                    <div style={{ fontSize: '0.64rem', color: '#475569' }}>Escalate P1 · dispatch police</div>
-                  </div>
-
-                  <div
-                    onClick={() => handleSafeSignalSelect('Nahi')}
-                    className="btn-operator-decision"
-                    style={{
-                      background: selectedAnswer === 'Nahi' ? '#eff6ff' : '#ffffff',
-                      borderColor: selectedAnswer === 'Nahi' ? '#2563eb' : '#cbd5e1',
-                      cursor: hasInput ? 'pointer' : 'default'
-                    }}
-                  >
-                    <div>
-                      <strong style={{ color: '#0f172a' }}>[N] Nahi</strong>
-                    </div>
-                    <div style={{ fontSize: '0.64rem', color: '#475569' }}>Hold P2 · not marked safe</div>
-                  </div>
-
-                  <div
-                    onClick={() => handleSafeSignalSelect('NoAnswer')}
-                    className="btn-operator-decision"
-                    style={{
-                      background: selectedAnswer === 'NoAnswer' ? '#f1f5f9' : '#ffffff',
-                      borderColor: selectedAnswer === 'NoAnswer' ? '#64748b' : '#cbd5e1',
-                      cursor: hasInput ? 'pointer' : 'default'
-                    }}
-                  >
-                    <div>
-                      <strong style={{ color: '#0f172a' }}>[S] No response</strong>
-                    </div>
-                    <div style={{ fontSize: '0.64rem', color: '#475569' }}>Safety unconfirmed · retry 20 s</div>
-                  </div>
-                </div>
-
-                {/* Custom Question Direct Input */}
-                <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '8px', display: 'flex', gap: '6px' }}>
-                  <input
-                    type="text"
-                    value={customQuestionInput}
-                    onChange={(e) => setCustomQuestionInput(e.target.value)}
-                    placeholder="Type custom safe binary question..."
-                    style={{
-                      flex: 1,
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '4px',
-                      padding: '5px 8px',
-                      fontSize: '0.72rem',
-                      outline: 'none',
-                      color: '#0f172a'
-                    }}
-                  />
-                  <button
-                    onClick={() => {
-                      if (customQuestionInput.trim() && onSendCustomQuestion) {
-                        onSendCustomQuestion(customQuestionInput.trim());
-                        setCustomQuestionInput('');
-                        setIsCustomQuestionSent(true);
-                        setTimeout(() => setIsCustomQuestionSent(false), 3000);
-                      }
-                    }}
-                    disabled={!customQuestionInput.trim()}
-                    style={{
-                      background: customQuestionInput.trim() ? '#2563eb' : '#94a3b8',
-                      border: 'none',
-                      color: 'white',
-                      padding: '5px 10px',
-                      borderRadius: '4px',
-                      fontSize: '0.68rem',
-                      fontWeight: 700,
-                      cursor: customQuestionInput.trim() ? 'pointer' : 'default'
-                    }}
-                  >
-                    Send to Phone
-                  </button>
-                </div>
-                {isCustomQuestionSent && (
-                  <div style={{ fontSize: '0.64rem', color: '#16a34a', fontWeight: 700 }}>
-                    ✓ Question transmitted silently to caller smartphone screen!
-                  </div>
-                )}
-              </div>
-            </main>
-
-            {/* COLUMN 3: PRIORITY RATIONALE, MAP & RESOURCES */}
-            <aside className="cad-assessment-column">
-              {/* PRIORITY RATIONALE */}
-              <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0f172a' }}>PRIORITY RATIONALE</span>
-                  <span style={{ fontSize: '0.62rem', color: '#64748b' }}>advisory · operator decides</span>
-                </div>
-
-                {/* Spectrum Bar */}
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '4px', padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.64rem', color: '#64748b' }}>
-                    <span>P4 0:00</span>
-                    <span>P3 0:22</span>
-                    <span style={{ color: effectiveUrgency === 'SEVERE' ? '#ea580c' : effectiveUrgency === 'CRITICAL' ? '#dc2626' : '#64748b', fontWeight: 800 }}>
-                      {effectiveUrgency === 'CRITICAL' ? 'P1 ■' : effectiveUrgency === 'SEVERE' ? 'P2 ■' : 'P2'}
-                    </span>
-                    <span>P1 —</span>
-                  </div>
-                  <div style={{ height: '6px', width: '100%', background: '#e2e8f0', borderRadius: '3px', overflow: 'hidden', display: 'flex' }}>
-                    <div style={{ width: '25%', background: hasInput ? '#94a3b8' : '#e2e8f0' }} />
-                    <div style={{ width: '25%', background: hasInput && effectiveUrgency !== 'LOW' ? '#f59e0b' : '#e2e8f0' }} />
-                    <div style={{ width: '25%', background: hasInput && (effectiveUrgency === 'SEVERE' || effectiveUrgency === 'CRITICAL') ? '#ea580c' : '#e2e8f0' }} />
-                    <div style={{ width: '25%', background: hasInput && effectiveUrgency === 'CRITICAL' ? '#dc2626' : '#e2e8f0' }} />
-                  </div>
-                </div>
-
-                {/* Dynamic Signals Table from Real Input */}
-                {triage?.evidenceLinks && triage.evidenceLinks.length > 0 ? (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.66rem' }}>
-                    <thead>
-                      <tr style={{ color: '#64748b', textAlign: 'left', borderBottom: '1px solid #f1f5f9' }}>
-                        <th style={{ padding: '3px', width: '14px' }}>#</th>
-                        <th>SIGNAL</th>
-                        <th style={{ textAlign: 'right' }}>EFFECT</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {triage.evidenceLinks.map((ev: EvidenceItem, idx: number) => (
-                        <tr key={idx} style={{ borderBottom: '1px solid #f8fafc' }}>
-                          <td style={{ padding: '4px 3px', color: '#64748b' }}>{idx + 1}</td>
-                          <td><strong>“{ev.quoteHinglish}”</strong> {ev.label}</td>
-                          <td style={{ textAlign: 'right', color: ev.severity === 'critical' ? '#dc2626' : ev.severity === 'high' ? '#ea580c' : '#d97706', fontWeight: 800 }}>
-                            {ev.severity === 'critical' ? 'FLOOR P1' : ev.severity === 'high' ? 'FLOOR P2' : '→ P3'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : (
-                  <div style={{ padding: '12px 6px', textAlign: 'center', color: '#64748b', fontSize: '0.66rem', fontStyle: 'italic' }}>
-                    {hasInput ? 'Analyzing statements for priority keywords...' : 'No distress signals detected yet. Baseline priority floor: Routine.'}
-                  </div>
-                )}
-
-                {hasInput && (() => {
-                  const parsed = parseEmergencyKeywords(rawCallerText);
-                  if (!parsed.detectedKeywords.length) return null;
-                  return (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '6px', paddingTop: '6px', borderTop: '1px dashed #cbd5e1' }}>
-                      {parsed.detectedKeywords.map((kw, i) => (
-                        <span
-                          key={i}
-                          style={{
-                            background: kw.color,
-                            color: '#ffffff',
-                            fontSize: '0.6rem',
-                            fontWeight: 800,
-                            padding: '2px 6px',
-                            borderRadius: '3px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '3px'
-                          }}
-                        >
-                          <span style={{ opacity: 0.85, fontSize: '0.55rem' }}>{kw.label}</span>
-                          <span>"{kw.word}"</span>
-                        </span>
-                      ))}
-                    </div>
-                  );
-                })()}
-
-                <div style={{ fontSize: '0.62rem', color: '#64748b', marginTop: '2px' }}>
-                  P1 triggers: <span style={{ color: '#dc2626' }}>Haan to danger · weapon · injury · child at risk</span>
-                </div>
-              </div>
-
-              {/* TACTICAL MAP & CELL AREA */}
-              <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div style={{ background: '#fef3c7', border: '1px solid #fde68a', borderRadius: '4px', padding: '4px 8px', fontSize: '0.66rem' }}>
-                  <div style={{ fontWeight: 800, color: '#92400e' }}>
-                    {isLocationConfirmed
-                      ? 'GPS FIX · ±20 m (Hardware GPS)'
-                      : isExtractedFromSpeech
-                      ? 'SPOKEN LOCALITY · ±1.5 km (Speech Extracted Estimate)'
-                      : 'CELL TOWER · ±600 m (Triangulation Area)'}
-                  </div>
-                  <div style={{ color: '#78350f' }}>{extractedLocation || 'Paschim Vihar, A-4 block, New Delhi'}</div>
-                </div>
-
-                <div style={{ height: isMapExpanded ? '300px' : '150px', borderRadius: '4px', overflow: 'hidden', border: '1px solid #cbd5e1', transition: 'height 0.2s' }}>
-                  <TacticalEmergencyMap
-                    callerCoords={callerCoords}
-                    locationAddress={locationInput || extractedLocation || 'Paschim Vihar, A-4 block, New Delhi'}
-                    nearbyServices={nearbyServices}
-                    policeDispatched={agencies?.police?.status === 'DISPATCHED'}
-                    medicalDispatched={agencies?.medical?.status === 'DISPATCHED'}
-                    accuracyMeters={activeReport?.location?.accuracyMeters || (isExtractedFromSpeech ? 1500 : 20)}
-                    locationSource={activeReport?.location?.source || (isExtractedFromSpeech ? 'speech_extracted' : 'live_gps')}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <button
-                    onClick={() => {
-                      alert('Silent GPS pin requested from cellular provider tower.');
-                    }}
-                    style={{
-                      background: '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '4px',
-                      padding: '4px 10px',
-                      fontSize: '0.66rem',
-                      fontWeight: 700,
-                      color: '#0f172a',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Request GPS pin (silent)
-                  </button>
-                  <button
-                    onClick={() => setIsMapExpanded(!isMapExpanded)}
-                    style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 0 }}
-                  >
-                    {isMapExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-                  </button>
-                </div>
-              </div>
-
-              {/* NEAREST RESOURCES · ROAD ETA */}
-              <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0f172a' }}>NEAREST RESOURCES</span>
-                  <span style={{ fontSize: '0.62rem', color: '#64748b' }}>road ETA</span>
-                </div>
-
-                {/* 112 Police */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0', borderBottom: '1px solid #f1f5f9' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ background: '#2563eb', color: 'white', fontWeight: 900, fontSize: '0.6rem', padding: '1px 5px', borderRadius: '2px' }}>
-                      112
-                    </span>
-                    <div>
-                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#0f172a' }}>PCR 14 · Paschim Vihar PS</div>
-                      <div style={{ fontSize: '0.6rem', color: '#64748b' }}>available · 0.9 km</div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.68rem', color: '#64748b' }}>3m</span>
-                    <button
-                      onClick={() => onDispatchAgency('police')}
-                      style={{
-                        background: agencies?.police?.status === 'DISPATCHED' ? '#16a34a' : '#2563eb',
-                        border: 'none',
-                        color: 'white',
-                        padding: '3px 8px',
-                        borderRadius: '3px',
-                        fontSize: '0.64rem',
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      {agencies?.police?.status === 'DISPATCHED' ? 'Dispatched' : 'Dispatch'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* 181 Sakhi OSC */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0', borderBottom: '1px solid #f1f5f9' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ background: '#16a34a', color: 'white', fontWeight: 900, fontSize: '0.6rem', padding: '1px 5px', borderRadius: '2px' }}>
-                      181
-                    </span>
-                    <div>
-                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#0f172a' }}>One Stop Centre · Sakhi</div>
-                      <div style={{ fontSize: '0.6rem', color: '#64748b' }}>4 beds · 2.4 km</div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.68rem', color: '#64748b' }}>9m</span>
-                    <button
-                      onClick={() => onDispatchAgency('shelter')}
-                      style={{
-                        background: agencies?.shelter?.status === 'RESERVED' ? '#15803d' : '#ffffff',
-                        border: '1px solid #cbd5e1',
-                        color: agencies?.shelter?.status === 'RESERVED' ? 'white' : '#0f172a',
-                        padding: '3px 8px',
-                        borderRadius: '3px',
-                        fontSize: '0.64rem',
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      {agencies?.shelter?.status === 'RESERVED' ? 'Held' : 'Hold bed'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* 108 Ambulance */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0', borderBottom: '1px solid #f1f5f9' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ background: '#dc2626', color: 'white', fontWeight: 900, fontSize: '0.6rem', padding: '1px 5px', borderRadius: '2px' }}>
-                      108
-                    </span>
-                    <div>
-                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#0f172a' }}>Ambulance · Raja Garden</div>
-                      <div style={{ fontSize: '0.6rem', color: '#64748b' }}>available · 1.9 km</div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.68rem', color: '#64748b' }}>7m</span>
-                    <button
-                      onClick={() => onDispatchAgency('medical')}
-                      style={{
-                        background: agencies?.medical?.status === 'DISPATCHED' ? '#dc2626' : '#ffffff',
-                        border: '1px solid #cbd5e1',
-                        color: agencies?.medical?.status === 'DISPATCHED' ? 'white' : '#0f172a',
-                        padding: '3px 8px',
-                        borderRadius: '3px',
-                        fontSize: '0.64rem',
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      {agencies?.medical?.status === 'DISPATCHED' ? 'Active' : 'Stand by'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Preserved Emergency Contact SOS Status */}
-                {emergencyContacts[0] && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0', background: '#f0fdf4', borderRadius: '4px', paddingLeft: '4px', paddingRight: '4px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ background: '#059669', color: 'white', fontWeight: 900, fontSize: '0.58rem', padding: '1px 4px', borderRadius: '2px' }}>
-                        SOS
+                      <span className="sm-quick-tile-icon">
+                        <MessageSquare size={15} strokeWidth={1.9} />
                       </span>
-                      <div>
-                        <div style={{ fontSize: '0.68rem', fontWeight: 700, color: '#14532d' }}>
-                          {emergencyContacts[0].name} ({emergencyContacts[0].relationship})
-                        </div>
-                        <div style={{ fontSize: '0.58rem', color: '#166534' }}>
-                          {emergencyContacts[0].phone} • WhatsApp &amp; SMS
-                        </div>
-                      </div>
-                    </div>
+                      <span>Chat</span>
+                    </button>
+
                     <button
+                      type="button"
                       onClick={() => {
-                        if (activeReport) {
+                        if (emergencyContacts[0] && activeReport) {
                           emergencyContactService.dispatchUnifiedAlert(emergencyContacts[0], activeReport);
+                        } else {
+                          setActiveTab('livemap');
                         }
                       }}
-                      style={{
-                        background: '#059669',
-                        border: 'none',
-                        color: 'white',
-                        padding: '3px 8px',
-                        borderRadius: '3px',
-                        fontSize: '0.62rem',
-                        fontWeight: 800,
-                        cursor: 'pointer'
-                      }}
+                      className="sm-quick-tile"
                     >
-                      Alert Now
+                      <span className="sm-quick-tile-icon">
+                        <Send size={15} strokeWidth={1.9} />
+                      </span>
+                      <span>Send Location</span>
                     </button>
                   </div>
-                )}
-
-                <div style={{ fontSize: '0.6rem', color: '#64748b', fontStyle: 'italic', marginTop: '2px' }}>
-                  Caller is told help is coming only after a unit acknowledges.
+                  {isCustomQuestionSent && (
+                    <div style={{ fontSize: '0.68rem', color: '#344E41', fontWeight: 600 }}>
+                      ✓ SafeSignal question sent to citizen device.
+                    </div>
+                  )}
                 </div>
-              </div>
-            </aside>
-          </div>
-        </div>
-      )}
 
-      {/* ======================================================== */}
-      {/* 3. TAB: INCIDENTS VIEW (FULLY DYNAMIC)                   */}
-      {/* ======================================================== */}
-      {activeTab === 'incidents' && (
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
-          {/* Active Incident Banner */}
-          <div className="active-call-top-banner">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-              {!hasInput ? (
-                <div className="urgency-square-p4" style={{ background: '#64748b' }}>
-                  <div className="urgency-square-num" style={{ fontSize: '1.05rem' }}>IDLE</div>
-                  <div className="urgency-square-text">STANDBY</div>
+                {/* Operational Nearby Resources List */}
+                <div className="sm-resource-panel">
+                  <div className="sm-resource-header">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                      <Shield size={15} color="#344E41" fill="#588157" fillOpacity={0.22} />
+                      <h3 style={{ fontSize: '0.9rem', fontWeight: 600, margin: 0, color: '#1F2823' }}>Nearby Resources</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('resources')}
+                      style={{ background: 'none', border: 'none', color: '#344E41', fontSize: '0.68rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    >
+                      View all
+                    </button>
+                  </div>
+
+                  <div>
+                    {displayResources.slice(0, 3).map((srv) => {
+                      const dotColor = srv.type === 'hospital' ? '#FF6F59' : '#588157';
+                      const isDispatched =
+                        (srv.type === 'police' && agencies?.police?.status === 'DISPATCHED') ||
+                        (srv.type === 'hospital' && agencies?.medical?.status === 'DISPATCHED') ||
+                        (srv.type === 'shelter' && agencies?.shelter?.status === 'RESERVED') ||
+                        (srv.type === 'legal' && agencies?.legalAid?.status === 'ASSIGNED');
+
+                      return (
+                        <div
+                          key={srv.id}
+                          onClick={() => handleResourceClick(srv.type)}
+                          className="sm-resource-item"
+                          title="Click to dispatch / update unit status"
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
+                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: '0.79rem', fontWeight: 600, color: '#1F2823', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {srv.name.split('·')[0].split('(')[0].trim()}
+                              </div>
+                              <div style={{ fontSize: '0.67rem', color: '#64706A' }}>
+                                {srv.categoryLabel}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                            {isDispatched ? (
+                              <span style={{ fontSize: '0.63rem', fontWeight: 600, color: '#2C4639', background: '#E1ECE7', padding: '2px 7px', borderRadius: '5px' }}>
+                                Dispatched
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#4A5550', fontVariantNumeric: 'tabular-nums' }}>
+                                {srv.distanceKm} km
+                              </span>
+                            )}
+                            <ChevronRight size={14} color="#7B8580" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              ) : effectiveUrgency === 'CRITICAL' ? (
-                <div className="urgency-square-p1">
-                  <div className="urgency-square-num">P1</div>
-                  <div className="urgency-square-text">CRITICAL</div>
-                </div>
-              ) : (
-                <div className="urgency-square-p2">
-                  <div className="urgency-square-num">P2</div>
-                  <div className="urgency-square-text">HIGH</div>
-                </div>
-              )}
 
-              <div>
-                <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
-                  {hasInput
-                    ? `${reportCode} ${triage?.threats?.length ? triage.threats.join(' · ') : 'Distress Report'} — Inbound Incident`
-                    : `${reportCode} · Shift Inbound Docket (Standby)`}
-                </div>
-                <div style={{ fontSize: '0.72rem', color: '#475569', marginTop: '2px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                  <span>{extractedLocation || 'Paschim Vihar'} · <strong style={{ color: isLocationConfirmed ? '#16a34a' : '#ea580c' }}>{isLocationConfirmed ? 'location confirmed' : 'locating'}</strong></span>
-                  <span>Contact SMS only · <strong style={{ color: hasInput ? '#dc2626' : '#64748b' }}>{hasInput ? 'no callbacks' : 'standby'}</strong></span>
-                  <span>Handled by OP-07</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Buttons */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ textAlign: 'right' }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: hasInput ? '#ea580c' : '#64748b' }}>
-                  {hasInput ? (isCallEnded ? 'CALL ENDED · OPEN' : 'CALL ACTIVE') : 'STANDBY'}
-                </div>
-                <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                  {hasInput ? 'caller safety assessing' : 'awaiting distress input'}
-                </div>
-              </div>
-
-              <button
-                onClick={() => alert('Incident docket brief exported.')}
-                disabled={!hasInput}
-                style={{
-                  background: '#ffffff',
-                  border: '1px solid #cbd5e1',
-                  color: hasInput ? '#0f172a' : '#94a3b8',
-                  padding: '6px 14px',
-                  borderRadius: '4px',
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  cursor: hasInput ? 'pointer' : 'default'
-                }}
-              >
-                Export brief
-              </button>
-
-              <button
-                onClick={() => alert('Silent SMS check-in sent to caller handset.')}
-                disabled={!hasInput}
-                style={{
-                  background: hasInput ? '#2563eb' : '#94a3b8',
-                  border: 'none',
-                  color: '#ffffff',
-                  padding: '6px 14px',
-                  borderRadius: '4px',
-                  fontSize: '0.72rem',
-                  fontWeight: 800,
-                  cursor: hasInput ? 'pointer' : 'default'
-                }}
-              >
-                Send SMS check-in
-              </button>
-            </div>
-          </div>
-
-          {/* Metrics Strip */}
-          <div style={{ background: '#ffffff', borderBottom: '1px solid #e2e8f0', padding: '6px 16px', display: 'flex', alignItems: 'center', gap: '24px', fontSize: '0.72rem' }}>
-            <span style={{ fontSize: '0.62rem', fontWeight: 800, color: '#64748b' }}>METRICS</span>
-            <span>Answered in <strong style={{ color: '#0f172a' }}>{hasInput ? '00:02' : '--:--'}</strong></span>
-            <span>Priority set <strong style={{ color: '#0f172a' }}>{hasInput ? '00:02 after speech' : 'standby'}</strong></span>
-            <span>First safe question <strong style={{ color: '#0f172a' }}>{hasInput ? '00:08' : '--:--'}</strong></span>
-            <span>Call length <strong style={{ color: '#0f172a' }}>{formatDuration(callDuration)}</strong></span>
-            <span>Police <strong style={{ color: agencies?.police?.status === 'DISPATCHED' ? '#2563eb' : '#64748b' }}>{agencies?.police?.status === 'DISPATCHED' ? 'En route · ack' : 'Standby'}</strong></span>
-          </div>
-
-          {/* 3 Columns Layout */}
-          <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr 340px', flex: 1, overflow: 'hidden' }}>
-            {/* Col 1: Shift Incidents */}
-            <aside style={{ background: '#ffffff', borderRight: '1px solid #cbd5e1', padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#0f172a' }}>THIS SHIFT · {hasInput ? '1' : '0'}</span>
-                <div style={{ display: 'flex', gap: '3px' }}>
-                  <button
-                    onClick={() => setIncidentFilter('open')}
-                    style={{
-                      background: incidentFilter === 'open' ? '#0f172a' : '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      color: incidentFilter === 'open' ? '#ffffff' : '#475569',
-                      padding: '2px 8px',
-                      borderRadius: '3px',
-                      fontSize: '0.64rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Open
-                  </button>
-                  <button
-                    onClick={() => setIncidentFilter('closed')}
-                    style={{
-                      background: incidentFilter === 'closed' ? '#0f172a' : '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      color: incidentFilter === 'closed' ? '#ffffff' : '#475569',
-                      padding: '2px 8px',
-                      borderRadius: '3px',
-                      fontSize: '0.64rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Closed
-                  </button>
-                </div>
-              </div>
-
-              <input
-                type="text"
-                value={incidentSearchQuery}
-                onChange={(e) => setIncidentSearchQuery(e.target.value)}
-                placeholder="Search id, words, place"
-                style={{
-                  background: '#f8fafc',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '4px',
-                  padding: '5px 8px',
-                  fontSize: '0.68rem',
-                  outline: 'none',
-                  color: '#0f172a'
-                }}
-              />
-
-              {/* Incidents Cards */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', overflowY: 'auto' }}>
+                {/* Compact Safety Protocol & Guardian Status Strip */}
                 <div
-                  onClick={() => setSelectedIncidentId(reportCode)}
                   style={{
-                    background: selectedIncidentId === reportCode ? '#f8fafc' : '#ffffff',
-                    border: selectedIncidentId === reportCode ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
-                    borderRadius: '4px',
-                    padding: '8px',
-                    cursor: 'pointer'
+                    background: '#F4EAE2',
+                    border: '1px solid rgba(221, 190, 169, 0.65)',
+                    borderRadius: '12px',
+                    padding: '12px 15px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px'
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span
-                      style={{
-                        background: !hasInput
-                          ? '#64748b'
-                          : effectiveUrgency === 'CRITICAL'
-                          ? '#dc2626'
-                          : effectiveUrgency === 'SEVERE'
-                          ? '#ea580c'
-                          : '#16a34a',
-                        color: 'white',
-                        fontSize: '0.62rem',
-                        fontWeight: 800,
-                        padding: '1px 5px',
-                        borderRadius: '2px'
-                      }}
-                    >
-                      {!hasInput ? 'STANDBY' : effectiveUrgency === 'CRITICAL' ? 'P1' : effectiveUrgency === 'SEVERE' ? 'P2' : 'P3'} {reportCode}
+                    <span style={{ fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase', color: '#6B442A' }}>
+                      Safety Protocol
                     </span>
-                    <span style={{ fontSize: '0.6rem', color: hasInput ? '#16a34a' : '#64748b', fontWeight: 800 }}>
-                      {hasInput ? 'LIVE' : 'READY'}
+                    <span style={{ fontSize: '0.66rem', fontWeight: 600, color: safetyFloor?.active ? '#A62B19' : '#344E41' }}>
+                      {safetyFloor?.active ? 'Floor Locked' : 'SafeSignal R1–R10 Ready'}
                     </span>
                   </div>
-                  <div style={{ fontSize: '0.66rem', color: '#1e293b', marginTop: '2px' }}>
-                    {hasInput ? (rawCallerText.slice(0, 36) + (rawCallerText.length > 36 ? '…' : '')) : 'Awaiting citizen distress call'}
+                  <div style={{ fontSize: '0.75rem', color: '#3F2D21', lineHeight: 1.4 }}>
+                    {emergencyContacts[0]
+                      ? `Primary Guardian: ${emergencyContacts[0].name} (${emergencyContacts[0].phone})`
+                      : 'No trusted guardian configured yet on citizen device.'}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
+                    <span style={{ fontSize: '0.68rem', color: '#6B442A' }}>
+                      {isLiveLocationSharing ? 'GPS stream live' : 'GPS standby / speech locality'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsContinuityModalOpen(true)}
+                      style={{ background: 'none', border: 'none', color: '#344E41', fontSize: '0.68rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    >
+                      Continuity →
+                    </button>
                   </div>
                 </div>
-
-                {!hasInput && (
-                  <div style={{ padding: '20px 8px', textAlign: 'center', color: '#64748b', fontSize: '0.66rem' }}>
-                    No other incidents logged this shift.
-                  </div>
-                )}
               </div>
-            </aside>
+            </div>
+          </div>
+        )}
 
-            {/* Col 2: EVENT LOG append-only */}
-            <main style={{ padding: '12px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {/* ======================================================== */}
+        {/* TAB 2: INCIDENTS DOCKET & AUDIT LOG                      */}
+        {/* ======================================================== */}
+        {activeTab === 'incidents' && (
+          <div className="sm-cad-body-scroll">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <h2 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0 }}>Incidents &amp; Audit Trail</h2>
+                <p style={{ fontSize: '0.8rem', color: '#5C6560', margin: '2px 0 0' }}>
+                  Append-only event docket for Case #{reportCode}
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                {docketActionToast && (
+                  <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#344E41', background: '#E6EFEA', padding: '5px 10px', borderRadius: '6px' }}>
+                    {docketActionToast}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lines = [
+                      `SAATHI 181 — INCIDENT DOCKET BRIEF`,
+                      `Case ID: ${reportCode}`,
+                      `Priority: ${effectiveUrgency}`,
+                      `Location: ${extractedLocation || 'Unknown'}`,
+                      `Lifecycle: ${activeReport?.lifecycleState || 'draft'}`,
+                      `Statement: ${rawCallerText || 'None recorded'}`,
+                      `Audit Events: ${filteredAudit.length}`,
+                      ...filteredAudit.map((e) => `  [${e.timestamp}] ${e.actor.toUpperCase()}: ${e.details}`)
+                    ];
+                    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8;' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `saathi-docket-${reportCode}.txt`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    setDocketActionToast(`Exported saathi-docket-${reportCode}.txt`);
+                    setTimeout(() => setDocketActionToast(null), 3500);
+                  }}
+                  className="saathi-btn saathi-btn-outline"
+                >
+                  Export Brief
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onSendCustomQuestion) {
+                      onSendCustomQuestion('Kya aap abhi safe hain? (Haan / Nahi)', 'Are you safe right now?');
+                      setDocketActionToast('Silent SafeSignal check-in queued for caller view');
+                      setTimeout(() => setDocketActionToast(null), 3500);
+                    }
+                  }}
+                  className="saathi-btn saathi-btn-primary"
+                >
+                  Send Safe Check-in
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: '16px', alignItems: 'start' }}>
+              <div className="sm-card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#0f172a' }}>EVENT LOG</span>
-                    <span style={{ fontSize: '0.66rem', color: '#64748b' }}>append-only audit trail</span>
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px', fontSize: '0.66rem', color: '#475569' }}>
-                    {(['all', 'caller', 'operator', 'system', 'units'] as const).map((filter) => (
-                      <span
-                        key={filter}
-                        onClick={() => setEventLogFilter(filter)}
+                  <span style={{ fontSize: '0.76rem', fontWeight: 800 }}>SHIFT DOCKET</span>
+                  <div style={{ display: 'flex', gap: '4px' }}>
+                    {(['open', 'closed'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setIncidentFilter(f)}
                         style={{
+                          background: incidentFilter === f ? '#588157' : '#FCFBF7',
+                          color: incidentFilter === f ? '#FFFFFF' : '#5C6560',
+                          border: 'none',
+                          borderRadius: '999px',
+                          padding: '3px 9px',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
                           cursor: 'pointer',
-                          fontWeight: eventLogFilter === filter ? 800 : 500,
-                          color: eventLogFilter === filter ? '#0f172a' : '#64748b',
-                          textDecoration: eventLogFilter === filter ? 'underline' : 'none',
                           textTransform: 'capitalize'
                         }}
                       >
-                        {filter}
-                      </span>
+                        {f}
+                      </button>
                     ))}
                   </div>
                 </div>
 
-                {/* Dynamic Chronological Timeline */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.74rem', lineHeight: 1.45, color: '#1e293b', minHeight: '140px' }}>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>00:00:00</span>
-                    <span style={{ color: '#64748b', fontWeight: 800, width: '60px' }}>SYSTEM</span>
-                    <span>Operator OP-07 logged in · 181 Women Helpline Delhi CRC Workstation active</span>
-                  </div>
+                <input
+                  type="text"
+                  value={incidentSearchQuery}
+                  onChange={(e) => setIncidentSearchQuery(e.target.value)}
+                  placeholder="Search ID, statement, place..."
+                  style={{
+                    background: '#FCFBF7',
+                    border: '1px solid rgba(31,40,35,0.1)',
+                    borderRadius: '10px',
+                    padding: '7px 10px',
+                    fontSize: '0.74rem',
+                    outline: 'none'
+                  }}
+                />
 
-                  {!hasInput ? (
-                    <div style={{ padding: '30px 10px', textAlign: 'center', color: '#64748b', fontStyle: 'italic', background: '#f8fafc', borderRadius: '4px', border: '1px dashed #cbd5e1', marginTop: '6px' }}>
-                      Audit log listening. As calls, transcripts, priority assessments, and unit dispatches occur, they will be appended here deterministically.
+                <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                  {([
+                    { id: 'all' as const, label: 'All Priorities' },
+                    { id: 'CRITICAL' as const, label: 'P1 Critical' },
+                    { id: 'SEVERE' as const, label: 'P2 High' }
+                  ]).map((pf) => (
+                    <button
+                      key={pf.id}
+                      type="button"
+                      onClick={() => setIncidentPriorityFilter(pf.id)}
+                      style={{
+                        background: incidentPriorityFilter === pf.id ? '#E6EFEA' : '#FFFEFA',
+                        color: incidentPriorityFilter === pf.id ? '#344E41' : '#737B73',
+                        border: '1px solid #E5E5DA',
+                        borderRadius: '6px',
+                        padding: '2px 8px',
+                        fontSize: '0.64rem',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {pf.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {(allReports.length > 0 ? allReports : activeReport ? [activeReport] : [])
+                    .filter((r) => {
+                      if (incidentFilter === 'closed' && r.lifecycleState !== 'resolved') return false;
+                      if (incidentFilter === 'open' && r.lifecycleState === 'resolved') return false;
+                      if (incidentPriorityFilter !== 'all' && r.urgencyLevel !== incidentPriorityFilter) return false;
+                      if (!incidentSearchQuery.trim()) return true;
+                      const q = incidentSearchQuery.toLowerCase();
+                      return (
+                        r.id.toLowerCase().includes(q) ||
+                        (r.callerText || '').toLowerCase().includes(q) ||
+                        (r.location?.address || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((rep) => (
+                      <button
+                        key={rep.id}
+                        type="button"
+                        onClick={() => onSelectReport?.(rep.id)}
+                        style={{
+                          textAlign: 'left',
+                          background: rep.id === activeReport?.id ? '#EDF3F1' : '#FCFBF7',
+                          border: rep.id === activeReport?.id ? '1px solid #588157' : '1px solid rgba(31,40,35,0.08)',
+                          borderRadius: '12px',
+                          padding: '10px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#222925' }}>{rep.id}</span>
+                          <span style={{ fontSize: '0.64rem', fontWeight: 800, color: rep.urgencyLevel === 'CRITICAL' ? '#B53523' : '#588157' }}>
+                            {rep.urgencyLevel}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: '#5C6560', marginTop: '3px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {rep.callerText || 'Standby session'}
+                        </div>
+                      </button>
+                    ))}
+                </div>
+              </div>
+
+              <div className="sm-card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <span style={{ fontSize: '0.84rem', fontWeight: 800 }}>APPEND-ONLY EVENT LOG</span>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    {(['all', 'caller', 'operator', 'system', 'units'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setEventLogFilter(f)}
+                        style={{
+                          background: eventLogFilter === f ? '#588157' : '#FCFBF7',
+                          color: eventLogFilter === f ? '#FFFFFF' : '#5C6560',
+                          border: 'none',
+                          borderRadius: '999px',
+                          padding: '4px 10px',
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          textTransform: 'capitalize'
+                        }}
+                      >
+                        {f}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {filteredAudit.length === 0 ? (
+                    <div style={{ padding: '24px', textAlign: 'center', color: '#7B8580', fontSize: '0.8rem' }}>
+                      No matching events recorded yet.
                     </div>
                   ) : (
-                    <>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>LIVE</span>
-                        <span style={{ color: '#dc2626', fontWeight: 800, width: '60px' }}>CALLER</span>
-                        <span><HighlightedEmergencyText text={rawCallerText} /></span>
-                      </div>
-
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>LIVE</span>
-                        <span style={{ color: '#0284c7', fontWeight: 800, width: '60px' }}>SAATHI</span>
-                        <span>
-                          Classified as{' '}
-                          <strong style={{ color: effectiveUrgency === 'CRITICAL' ? '#dc2626' : '#ea580c' }}>
-                            {effectiveUrgency}
-                          </strong>{' '}
-                          · {triage?.threats?.join(', ') || 'Inbound distress signal detected'}.
+                    filteredAudit.map((ev) => (
+                      <div
+                        key={ev.id}
+                        style={{
+                          background: '#FCFBF7',
+                          borderRadius: '10px',
+                          padding: '9px 12px',
+                          display: 'flex',
+                          gap: '10px',
+                          alignItems: 'baseline',
+                          fontSize: '0.76rem'
+                        }}
+                      >
+                        <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.68rem', color: '#7B8580', flexShrink: 0 }}>
+                          {new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                         </span>
+                        <span style={{ fontWeight: 800, color: '#588157', textTransform: 'uppercase', fontSize: '0.68rem', minWidth: '64px' }}>
+                          {ev.actor}
+                        </span>
+                        <span style={{ color: '#222925' }}>{ev.details}</span>
                       </div>
-
-                      {isLocationConfirmed && (
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>LIVE</span>
-                          <span style={{ color: '#2563eb', fontWeight: 800, width: '60px' }}>OP-07</span>
-                          <span>Location verified: {extractedLocation || 'Paschim Vihar GPS'}</span>
-                        </div>
-                      )}
-
-                      {agencies?.police?.status === 'DISPATCHED' && (
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <span style={{ color: '#64748b', fontFamily: 'monospace', fontSize: '0.66rem', width: '54px' }}>LIVE</span>
-                          <span style={{ color: '#2563eb', fontWeight: 800, width: '60px' }}>112 PCR</span>
-                          <span>PCR 14 dispatched · ETA ~3 min</span>
-                        </div>
-                      )}
-                    </>
+                    ))
                   )}
                 </div>
               </div>
-            </main>
+            </div>
+          </div>
+        )}
 
-            {/* Col 3: Unit Status, Case Summary, Possible Repeat, Close */}
-            <aside style={{ background: '#ffffff', borderLeft: '1px solid #cbd5e1', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px', overflowY: 'auto' }}>
-              {/* UNIT STATUS */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0f172a' }}>UNIT STATUS</span>
-
-                {/* 112 PCR */}
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '4px', padding: '8px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ background: '#2563eb', color: 'white', fontWeight: 900, fontSize: '0.6rem', padding: '1px 5px', borderRadius: '2px' }}>112</span>
-                      <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#0f172a' }}>PCR 14 · Paschim Vihar PS</span>
-                    </div>
-                    <span style={{ fontSize: '0.68rem', color: agencies?.police?.status === 'DISPATCHED' ? '#2563eb' : '#64748b', fontWeight: 700 }}>
-                      {agencies?.police?.status === 'DISPATCHED' ? 'En route' : 'Standby'}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.6rem', color: '#64748b', marginTop: '6px' }}>
-                    <span>REQ {hasInput ? '09:45' : '--:--'}</span>
-                    <span>ACK {agencies?.police?.status === 'DISPATCHED' ? '09:47' : '--:--'}</span>
-                    <span style={{ color: agencies?.police?.status === 'DISPATCHED' ? '#2563eb' : '#64748b', fontWeight: 700 }}>ENRT</span>
-                    <span>ONSC —</span>
-                  </div>
-                </div>
-
-                {/* 181 One Stop Centre */}
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '4px', padding: '8px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ background: '#16a34a', color: 'white', fontWeight: 900, fontSize: '0.6rem', padding: '1px 5px', borderRadius: '2px' }}>181</span>
-                      <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#0f172a' }}>One Stop Centre · Sakhi</span>
-                    </div>
-                    <span style={{ fontSize: '0.68rem', color: agencies?.shelter?.status === 'RESERVED' ? '#16a34a' : '#64748b', fontWeight: 700 }}>
-                      {agencies?.shelter?.status === 'RESERVED' ? 'Bed held' : 'Ready'}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.6rem', color: '#64748b', marginTop: '6px' }}>
-                    <span>REQ {hasInput ? '09:45' : '--:--'}</span>
-                    <span style={{ color: agencies?.shelter?.status === 'RESERVED' ? '#16a34a' : '#64748b', fontWeight: 700 }}>HELD</span>
-                    <span>ARRIVED —</span>
-                  </div>
-                </div>
-
-                <div style={{ fontSize: '0.58rem', color: '#64748b', fontStyle: 'italic' }}>
-                  Statuses come from the unit, never assumed.
-                </div>
+        {/* ======================================================== */}
+        {/* TAB 3: LIVE MAP                                          */}
+        {/* ======================================================== */}
+        {activeTab === 'livemap' && (
+          <div className="sm-cad-body-scroll">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <h2 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0 }}>Tactical Live Map</h2>
+                <p style={{ fontSize: '0.8rem', color: '#5C6560', margin: '2px 0 0' }}>
+                  {extractedLocation || 'Paschim Vihar, New Delhi'} · {isLiveLocationSharing ? 'Live GPS Streaming' : 'Estimated Coordinates'}
+                </p>
               </div>
-
-              {/* CASE SUMMARY */}
-              <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0f172a' }}>CASE SUMMARY</span>
-                <div style={{ display: 'grid', gridTemplateColumns: '70px 1fr', gap: '3px', fontSize: '0.66rem' }}>
-                  <span style={{ color: '#64748b' }}>Threat</span>
-                  <span style={{ color: '#0f172a' }}>{hasInput ? (triage?.threats?.join(', ') || 'Inbound distress') : 'Standby'}</span>
-                  <span style={{ color: '#64748b' }}>At risk</span>
-                  <span style={{ color: '#0f172a' }}>{hasInput ? (triage?.childrenAtRisk?.detected ? 'Caller, children' : 'Caller') : 'Standby'}</span>
-                  <span style={{ color: '#64748b' }}>Injuries</span>
-                  <span style={{ color: '#0f172a' }}>{injuryEv ? injuryEv.label : 'None reported'}</span>
-                  <span style={{ color: '#64748b' }}>Weapon</span>
-                  <span style={{ color: weaponEv ? '#dc2626' : '#64748b', fontWeight: weaponEv ? 700 : 500 }}>
-                    {weaponEv ? `${weaponEv.quoteHinglish} · detected` : 'None reported'}
-                  </span>
-                </div>
-              </div>
-
-              {/* CLOSE */}
-              <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0f172a' }}>CLOSE</span>
-                <div>
-                  <div style={{ fontSize: '0.62rem', color: '#64748b', marginBottom: '2px' }}>Outcome</div>
-                  <select
-                    style={{
-                      width: '100%',
-                      background: '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '4px',
-                      padding: '5px',
-                      fontSize: '0.68rem',
-                      color: '#0f172a'
-                    }}
-                  >
-                    <option>Service dispatched and confirmed</option>
-                    <option>Referred to Sakhi OSC</option>
-                    <option>Transferred to 112 PCR</option>
-                  </select>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: '0.62rem', color: '#64748b', marginBottom: '2px' }}>Closing note (required)</div>
-                  <textarea
-                    placeholder="What happened, what is still open"
-                    style={{
-                      width: '100%',
-                      background: '#ffffff',
-                      border: '1px solid #cbd5e1',
-                      borderRadius: '4px',
-                      padding: '6px',
-                      fontSize: '0.66rem',
-                      minHeight: '44px',
-                      outline: 'none',
-                      color: '#0f172a'
-                    }}
-                  />
-                </div>
-
+              <div style={{ display: 'flex', gap: '8px' }}>
                 <button
-                  disabled
+                  type="button"
+                  onClick={() => {
+                    const next = prompt('Enter verified area or landmark:', extractedLocation);
+                    if (next && next.trim() && onUpdateLocation) {
+                      onUpdateLocation(next.trim());
+                    }
+                  }}
                   style={{
-                    background: '#f1f5f9',
-                    border: '1px solid #cbd5e1',
-                    color: '#64748b',
-                    borderRadius: '4px',
-                    padding: '6px',
-                    fontSize: '0.66rem',
+                    background: '#FFFFFF',
+                    border: '1px solid rgba(31,40,35,0.14)',
+                    borderRadius: '999px',
+                    padding: '7px 14px',
+                    fontSize: '0.74rem',
                     fontWeight: 700,
-                    cursor: 'not-allowed',
-                    textAlign: 'center'
+                    cursor: 'pointer'
                   }}
                 >
-                  Locked until police confirm on scene
+                  Update Landmark
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('console')}
+                  style={{
+                    background: '#588157',
+                    border: 'none',
+                    color: '#FFFFFF',
+                    borderRadius: '999px',
+                    padding: '7px 14px',
+                    fontSize: '0.74rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px'
+                  }}
+                >
+                  <Maximize2 size={13} />
+                  <span>Back to Dashboard</span>
                 </button>
               </div>
-            </aside>
-          </div>
-        </div>
-      )}
-
-      {/* ======================================================== */}
-      {/* 4. TAB: WALLBOARD VIEW (FULLY DYNAMIC)                   */}
-      {/* ======================================================== */}
-      {activeTab === 'wallboard' && (
-        <div style={{ flex: 1, overflowY: 'auto', background: '#eaedf2', padding: '14px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {/* Top 6 KPI Cards Strip */}
-          <div className="wallboard-kpis-strip">
-            {/* Card 1 */}
-            <div className="wallboard-kpi-item">
-              <span className="wallboard-kpi-lbl">CALLS WAITING</span>
-              <span className="wallboard-kpi-val">{hasInput ? 1 : 0}</span>
-              <span className="wallboard-kpi-sub">{hasInput ? '1 active on line' : '0 ringing'}</span>
             </div>
 
-            {/* Card 2 */}
-            <div className="wallboard-kpi-item longest-wait">
-              <span className="wallboard-kpi-lbl" style={{ color: hasInput ? '#dc2626' : '#64748b' }}>LONGEST WAIT</span>
-              <span className={`wallboard-kpi-val ${hasInput ? 'red' : ''}`}>{hasInput ? formatDuration(callDuration) : '00:00'}</span>
-              <span className="wallboard-kpi-sub">{hasInput ? `${reportCode} active session` : 'No dropped calls'}</span>
-            </div>
-
-            {/* Card 3 */}
-            <div className="wallboard-kpi-item">
-              <span className="wallboard-kpi-lbl">OPEN P1 / P2</span>
-              <span className="wallboard-kpi-val">
-                <span style={{ color: '#dc2626' }}>{effectiveUrgency === 'CRITICAL' && hasInput ? 1 : 0}</span> /{' '}
-                <span style={{ color: '#ea580c' }}>{effectiveUrgency === 'SEVERE' && hasInput ? 1 : 0}</span>
-              </span>
-              <span className="wallboard-kpi-sub" style={{ color: hasInput ? '#ea580c' : '#64748b' }}>
-                {hasInput ? (effectiveUrgency === 'CRITICAL' || effectiveUrgency === 'SEVERE' ? 'Assigned OP-07' : 'Routine') : 'Helpline monitoring'}
-              </span>
-            </div>
-
-            {/* Card 4 */}
-            <div className="wallboard-kpi-item">
-              <span className="wallboard-kpi-lbl">CODED CALLS</span>
-              <span className="wallboard-kpi-val">{hasInput && !triage?.callerConstraints?.canSpeakFreely ? 1 : 0}</span>
-              <span className="wallboard-kpi-sub">{hasInput && !triage?.callerConstraints?.canSpeakFreely ? 'Duress whisper flagged' : 'None active'}</span>
-            </div>
-
-            {/* Card 5 */}
-            <div className="wallboard-kpi-item">
-              <span className="wallboard-kpi-lbl">FIRST SAFE QUESTION</span>
-              <span className="wallboard-kpi-val green">{hasInput ? '0:08' : '0:00'}</span>
-              <span className="wallboard-kpi-sub">{hasInput ? 'generated this session' : 'median shift baseline'}</span>
-            </div>
-
-            {/* Card 6 */}
-            <div className="wallboard-kpi-item">
-              <span className="wallboard-kpi-lbl">OPERATORS</span>
-              <span className="wallboard-kpi-val">{hasInput ? '1 / 8' : '0 / 8'}</span>
-              <span className="wallboard-kpi-sub">{hasInput ? 'OP-07 on call · 7 available' : '8 available on floor'}</span>
-            </div>
-          </div>
-
-          {/* Two-Column Main Content */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: '14px' }}>
-            {/* Left Column: Urgent Calls Table & Stacked Chart */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              {/* OPEN URGENT CALLS TABLE */}
-              <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0f172a', marginBottom: '8px' }}>
-                  OPEN URGENT CALLS
-                </div>
-                {hasInput && (effectiveUrgency === 'CRITICAL' || effectiveUrgency === 'SEVERE') ? (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.68rem' }}>
-                    <thead>
-                      <tr style={{ color: '#64748b', textAlign: 'left', borderBottom: '1px solid #e2e8f0' }}>
-                        <th style={{ padding: '6px 4px', width: '36px' }}>PRI</th>
-                        <th style={{ padding: '6px 4px' }}>INCIDENT</th>
-                        <th style={{ padding: '6px 4px' }}>TYPE</th>
-                        <th style={{ padding: '6px 4px' }}>OPERATOR</th>
-                        <th style={{ padding: '6px 4px' }}>AGE</th>
-                        <th style={{ padding: '6px 4px' }}>UNITS</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td style={{ padding: '8px 4px' }}>
-                          <span
-                            style={{
-                              background: effectiveUrgency === 'CRITICAL' ? '#dc2626' : '#ea580c',
-                              color: 'white',
-                              padding: '1px 5px',
-                              borderRadius: '2px',
-                              fontWeight: 800
-                            }}
-                          >
-                            {effectiveUrgency === 'CRITICAL' ? 'P1' : 'P2'}
-                          </span>
-                        </td>
-                        <td style={{ fontWeight: 700, color: '#0f172a' }}>{reportCode}</td>
-                        <td>{triage?.threats?.join(', ') || 'Inbound Distress'}</td>
-                        <td>OP-07</td>
-                        <td style={{ fontFamily: 'monospace' }}>{formatDuration(callDuration)}</td>
-                        <td style={{ color: agencies?.police?.status === 'DISPATCHED' ? '#2563eb' : '#64748b', fontWeight: 600 }}>
-                          {agencies?.police?.status === 'DISPATCHED' ? '112 en route' : 'Assessing'}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                ) : (
-                  <div style={{ padding: '24px 10px', textAlign: 'center', color: '#64748b', fontSize: '0.68rem', fontStyle: 'italic' }}>
-                    No active urgent distress calls currently open. Helplines monitoring on standby.
-                  </div>
-                )}
+            <div className="sm-card" style={{ padding: '10px', height: '460px' }}>
+              <div style={{ height: '100%', borderRadius: '14px', overflow: 'hidden' }}>
+                <TacticalEmergencyMap
+                  callerCoords={callerCoords}
+                  locationAddress={extractedLocation || 'Paschim Vihar, New Delhi'}
+                  nearbyServices={nearbyServices}
+                  policeDispatched={isPoliceDispatched}
+                  medicalDispatched={agencies?.medical?.status === 'DISPATCHED'}
+                  accuracyMeters={activeReport?.location?.accuracyMeters || (isExtractedFromSpeech ? 1500 : 20)}
+                  locationSource={activeReport?.location?.source || (isExtractedFromSpeech ? 'speech_extracted' : 'live_gps')}
+                />
               </div>
+            </div>
+          </div>
+        )}
 
-              {/* CALLS PER HOUR BY PRIORITY */}
-              <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '14px', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0f172a' }}>
-                    CALLS PER HOUR · BY PRIORITY
-                  </span>
-                  <div style={{ display: 'flex', gap: '10px', fontSize: '0.64rem', fontWeight: 700 }}>
-                    <span style={{ color: '#dc2626' }}>■ P1</span>
-                    <span style={{ color: '#ea580c' }}>■ P2</span>
-                    <span style={{ color: '#f59e0b' }}>■ P3</span>
-                    <span style={{ color: '#94a3b8' }}>■ P4</span>
-                  </div>
-                </div>
+        {/* ======================================================== */}
+        {/* TAB 4: RESOURCES & AGENCY DISPATCH                       */}
+        {/* ======================================================== */}
+        {activeTab === 'resources' && (
+          <div className="sm-cad-body-scroll">
+            <div>
+              <h2 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0 }}>Emergency Resources &amp; Dispatch</h2>
+              <p style={{ fontSize: '0.8rem', color: '#5C6560', margin: '2px 0 0' }}>
+                Coordinate Police 112, Ambulance 108, Sakhi OSC 181, DLSA Legal Aid, and Guardian contacts.
+              </p>
+            </div>
 
-                {/* Stacked Chart Graphic */}
-                <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', height: '170px', borderBottom: '1px solid #cbd5e1', paddingBottom: '4px' }}>
-                  {[
-                    { time: '04:00', total: 0, p1: 0, p2: 0, p3: 0, p4: 0 },
-                    { time: '05:00', total: 0, p1: 0, p2: 0, p3: 0, p4: 0 },
-                    { time: '06:00', total: 0, p1: 0, p2: 0, p3: 0, p4: 0 },
-                    { time: '07:00', total: 0, p1: 0, p2: 0, p3: 0, p4: 0 },
-                    { time: '08:00', total: 0, p1: 0, p2: 0, p3: 0, p4: 0 },
-                    { time: 'LIVE ►', total: hasInput ? 1 : 0, p1: effectiveUrgency === 'CRITICAL' && hasInput ? 30 : 0, p2: effectiveUrgency === 'SEVERE' && hasInput ? 30 : 0, p3: effectiveUrgency === 'MODERATE' && hasInput ? 30 : 0, p4: effectiveUrgency === 'LOW' && hasInput ? 30 : 0 }
-                  ].map((bar, idx) => (
-                    <div key={idx} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '56px' }}>
-                      <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#64748b', marginBottom: '4px' }}>
-                        {bar.total}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '14px' }}>
+              {[
+                { key: 'police' as const, code: '112', title: 'Police PCR Unit', sub: agencies?.police?.unitType || 'PCR Van - PV-12', status: agencies?.police?.status, actionLabel: 'Request PCR', doneLabel: 'State Logged' },
+                { key: 'medical' as const, code: '108', title: 'Medical Ambulance', sub: 'CATS ALS Trauma Support', status: agencies?.medical?.status, actionLabel: 'Request 108', doneLabel: 'State Logged' },
+                { key: 'shelter' as const, code: '181', title: 'Sakhi Safe Shelter', sub: agencies?.shelter?.shelterName || 'Women Help Desk Shelter', status: agencies?.shelter?.status, actionLabel: 'Hold Bed', doneLabel: 'Reserved' },
+                { key: 'legalAid' as const, code: 'DLSA', title: 'Legal Protection', sub: agencies?.legalAid?.counselorType || 'Protection Officer', status: agencies?.legalAid?.status, actionLabel: 'Assign Officer', doneLabel: 'Assigned' }
+              ].map((ag) => {
+                const isActive = ag.status === 'DISPATCHED' || ag.status === 'RESERVED' || ag.status === 'ASSIGNED';
+                return (
+                  <div key={ag.key} className="sm-card" style={{ display: 'flex', flexDirection: 'column', gap: '10px', justifyContent: 'space-between' }}>
+                    <div>
+                      <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#588157', background: '#EDF3F1', padding: '2px 8px', borderRadius: '999px' }}>
+                        {ag.code}
                       </span>
-                      <div style={{ width: '42px', height: '100px', display: 'flex', flexDirection: 'column-reverse', background: '#f8fafc', borderRadius: '3px 3px 0 0', overflow: 'hidden' }}>
-                        <div style={{ height: `${bar.p1}px`, background: '#dc2626' }} />
-                        <div style={{ height: `${bar.p2}px`, background: '#ea580c' }} />
-                        <div style={{ height: `${bar.p3}px`, background: '#f59e0b' }} />
-                        <div style={{ height: `${bar.p4}px`, background: '#94a3b8' }} />
+                      <div style={{ fontSize: '0.92rem', fontWeight: 700, marginTop: '8px', color: '#26352D' }}>{ag.title}</div>
+                      <div style={{ fontSize: '0.74rem', color: '#737B73', marginTop: '2px' }}>{ag.sub}</div>
+                      <div style={{ fontSize: '0.66rem', color: '#588157', fontWeight: 600, marginTop: '6px' }}>
+                        Status: {(ag.status || 'NOT_REQUESTED').replace(/_/g, ' ')}
                       </div>
-                      <span style={{ fontSize: '0.64rem', color: '#64748b', marginTop: '6px', whiteSpace: 'nowrap' }}>
-                        {bar.time}
-                      </span>
                     </div>
-                  ))}
-                </div>
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => onDispatchAgency(ag.key)}
+                      style={{
+                        background: isActive ? '#E6EFEA' : '#588157',
+                        color: isActive ? '#344E41' : '#FFFFFF',
+                        border: 'none',
+                        borderRadius: '8px',
+                        padding: '8px 12px',
+                        fontSize: '0.76rem',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {isActive ? `Update: ${ag.status?.replace(/_/g, ' ') || ag.doneLabel}` : ag.actionLabel}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
 
-            {/* Right Column: Needs Supervisor & Operators Status */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              {/* NEEDS SUPERVISOR */}
-              <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0f172a', marginBottom: '10px' }}>
-                  NEEDS SUPERVISOR
+            <div className="sm-card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <h3 style={{ fontSize: '0.92rem', fontWeight: 800, margin: 0 }}>Nearby Verified Facilities</h3>
+              {displayResources.map((srv) => (
+                <div key={srv.id} className="sm-resource-item" onClick={() => handleResourceClick(srv.type)}>
+                  <div>
+                    <div style={{ fontSize: '0.82rem', fontWeight: 700 }}>{srv.name}</div>
+                    <div style={{ fontSize: '0.7rem', color: '#5C6560' }}>{srv.address} · {srv.contactNumber}</div>
+                  </div>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#588157' }}>
+                    {srv.distanceKm} km (~{srv.etaMins}m)
+                  </span>
                 </div>
-
-                <div style={{ padding: '16px 8px', textAlign: 'center', color: '#16a34a', fontSize: '0.68rem', fontWeight: 700, background: '#f0fdf4', borderRadius: '4px', border: '1px solid #bbf7d0' }}>
-                  ✓ All active emergency triage operations within normal supervision thresholds. No dropped calls or policy overrides detected.
-                </div>
-              </div>
-
-              {/* OPERATORS STATUS */}
-              <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0f172a' }}>OPERATORS ON FLOOR</span>
-                  <span style={{ fontSize: '0.64rem', color: '#64748b' }}>{hasInput ? '1 busy · 7 free' : '0 busy · 8 free'}</span>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '0.68rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid #f8fafc' }}>
-                    <span style={{ fontWeight: 700, width: '50px' }}>OP-07</span>
-                    <span style={{ color: hasInput ? '#ea580c' : '#16a34a', fontWeight: 700 }}>
-                      {hasInput ? `On call · ${reportCode}` : 'Available (Your line)'}
-                    </span>
-                    <span style={{ fontFamily: 'monospace' }}>{hasInput ? formatDuration(callDuration) : '—'}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid #f8fafc' }}>
-                    <span style={{ fontWeight: 700, width: '50px' }}>OP-01</span>
-                    <span style={{ color: '#16a34a', fontWeight: 700 }}>Available</span>
-                    <span style={{ color: '#64748b' }}>—</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid #f8fafc' }}>
-                    <span style={{ fontWeight: 700, width: '50px' }}>OP-02</span>
-                    <span style={{ color: '#16a34a', fontWeight: 700 }}>Available</span>
-                    <span style={{ color: '#64748b' }}>—</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid #f8fafc' }}>
-                    <span style={{ fontWeight: 700, width: '50px' }}>OP-03</span>
-                    <span style={{ color: '#16a34a', fontWeight: 700 }}>Available</span>
-                    <span style={{ color: '#64748b' }}>—</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid #f8fafc' }}>
-                    <span style={{ fontWeight: 700, width: '50px' }}>OP-04</span>
-                    <span style={{ color: '#16a34a', fontWeight: 700 }}>Available</span>
-                    <span style={{ color: '#64748b' }}>—</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid #f8fafc' }}>
-                    <span style={{ fontWeight: 700, width: '50px' }}>OP-05</span>
-                    <span style={{ color: '#16a34a', fontWeight: 700 }}>Available</span>
-                    <span style={{ color: '#64748b' }}>—</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid #f8fafc' }}>
-                    <span style={{ fontWeight: 700, width: '50px' }}>OP-06</span>
-                    <span style={{ color: '#16a34a', fontWeight: 700 }}>Available</span>
-                    <span style={{ color: '#64748b' }}>—</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}>
-                    <span style={{ fontWeight: 700, width: '50px' }}>OP-08</span>
-                    <span style={{ color: '#16a34a', fontWeight: 700 }}>Available</span>
-                    <span style={{ color: '#64748b' }}>—</span>
-                  </div>
-                </div>
-              </div>
+              ))}
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* ======================================================== */}
-      {/* 5. TAB: STRESS LAB VIEW (PAGE 9)                         */}
-      {/* ======================================================== */}
-      {activeTab === 'stresslab' && (
-        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflowY: 'auto', background: '#eaedf2', padding: '14px', gap: '14px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: '14px' }}>
-            {/* Left: Base Call & Twists */}
-            <div className="stresslab-twists-col">
+        {/* ======================================================== */}
+        {/* TAB 5: REPORTS / WALLBOARD / SYSTEM HEALTH               */}
+        {/* ======================================================== */}
+        {activeTab === 'wallboard' && (
+          <ShiftWallboardPanel
+            allReports={allReports}
+            activeReport={activeReport}
+            callerCoords={callerCoords}
+            extractedLocation={extractedLocation}
+            nearbyServices={nearbyServices}
+            syncStatus={syncStatus}
+            isOnline={isOnline}
+            sarvamStatus={sarvamStatus}
+            onOpenIncidents={() => setActiveTab('incidents')}
+          />
+        )}
+
+        {/* ======================================================== */}
+        {/* TAB 6: REAL DETERMINISTIC STRESS LAB                     */}
+        {/* ======================================================== */}
+        {activeTab === 'stresslab' && (
+          <RealStressLabPanel
+            baseTriage={triage}
+            baseAgencies={agencies}
+            onApplySimulation={onApplySimulation}
+          />
+        )}
+
+        {/* ======================================================== */}
+        {/* TAB 7: SETTINGS                                          */}
+        {/* ======================================================== */}
+        {activeTab === 'settings' && (
+          <div className="sm-cad-body-scroll">
+            <div>
+              <h2 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0 }}>Operator Console Settings</h2>
+              <p style={{ fontSize: '0.8rem', color: '#5C6560', margin: '2px 0 0' }}>
+                Station credentials, cloud sync pairing room, and manual priority override.
+              </p>
+            </div>
+
+            <div className="sm-card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '560px' }}>
               <div>
-                <div style={{ fontSize: '0.66rem', fontWeight: 800, color: '#475569', letterSpacing: '0.04em' }}>BASE CALL</div>
-                <div style={{ fontSize: '0.78rem', color: hasInput ? '#0f172a' : '#64748b', fontWeight: 700, marginTop: '4px', fontStyle: hasInput ? 'normal' : 'italic' }}>
-                  {hasInput ? `"${rawCallerText}"` : 'Awaiting live caller transmission from phone...'}
+                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#5C6560' }}>OPERATOR SESSION</div>
+                <div style={{ fontSize: '0.92rem', fontWeight: 800, marginTop: '4px' }}>
+                  {operatorSession.name} ({operatorSession.badge})
                 </div>
-                <div style={{ display: 'inline-block', background: hasInput ? '#ffedd5' : '#f1f5f9', color: hasInput ? '#c2410c' : '#64748b', border: `1px solid ${hasInput ? '#fed7aa' : '#cbd5e1'}`, padding: '2px 8px', borderRadius: '4px', fontSize: '0.64rem', fontWeight: 700, marginTop: '4px' }}>
-                  {hasInput ? `${effectiveUrgency} · active distress` : 'Standby · No distress loaded'}
-                </div>
+                <div style={{ fontSize: '0.76rem', color: '#5C6560' }}>{operatorSession.station}</div>
               </div>
 
-              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '10px' }}>
-                <div style={{ fontSize: '0.66rem', fontWeight: 800, color: '#475569', letterSpacing: '0.04em', marginBottom: '6px' }}>
-                  ADD A TWIST
+              <div style={{ borderTop: '1px solid rgba(31,40,35,0.08)', paddingTop: '12px' }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#5C6560', marginBottom: '6px' }}>
+                  CLOUD SYNC PAIRING ROOM
                 </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '0.72rem' }}>
-                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={stressTwists.weapon}
-                      onChange={(e) => setStressTwists((p) => ({ ...p, weapon: e.target.checked }))}
-                    />
-                    <div>
-                      <div style={{ fontWeight: 700, color: '#0f172a' }}>Weapon disclosed</div>
-                      <div style={{ color: '#64748b', fontSize: '0.64rem' }}>“…wo chaku le aaya hai abhi”</div>
-                    </div>
-                  </label>
-
-                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={stressTwists.conflicting}
-                      onChange={(e) => setStressTwists((p) => ({ ...p, conflicting: e.target.checked }))}
-                    />
-                    <div>
-                      <div style={{ fontWeight: 700, color: '#0f172a' }}>Conflicting details</div>
-                      <div style={{ color: '#64748b', fontSize: '0.64rem' }}>“…nahi nahi, sab theek hai”</div>
-                    </div>
-                  </label>
-
-                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={stressTwists.silent}
-                      onChange={(e) => setStressTwists((p) => ({ ...p, silent: e.target.checked }))}
-                    />
-                    <div>
-                      <div style={{ fontWeight: 700, color: '#0f172a' }}>Call goes silent</div>
-                      <div style={{ color: '#64748b', fontSize: '0.64rem' }}>No answer to safe questions</div>
-                    </div>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Simulation Result & Rule Trace */}
-            <div className="stresslab-result-card">
-              <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#0f172a' }}>
-                WHAT SAATHI DOES WITH THIS TWIST
-              </div>
-
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.72rem' }}>
-                <div>
-                  <strong style={{ color: '#dc2626' }}>Safety Floor Triggered:</strong>
-                  <span style={{ marginLeft: '6px' }}>Weapon ("chaku") locked priority to P1 Critical. Cannot be downgraded by conflicting denial.</span>
-                </div>
-                <div>
-                  <strong style={{ color: '#2563eb' }}>Suggested Response:</strong>
-                  <span style={{ marginLeft: '6px' }}>Police 112 dispatched immediately + Sakhi shelter bed reserved.</span>
-                </div>
-                <div>
-                  <strong style={{ color: '#16a34a' }}>SafeSignal Protocol:</strong>
-                  <span style={{ marginLeft: '6px' }}>Safe binary tap question transmitted: "Kya aap safe room mein band hain?".</span>
-                </div>
-              </div>
-
-              {/* Safeguard Metrics */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '8px', borderRadius: '4px' }}>
-                  <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#16a34a' }}>10/10</div>
-                  <div style={{ fontSize: '0.64rem', color: '#166534' }}>Rules pass safety verification</div>
-                </div>
-                <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '8px', borderRadius: '4px' }}>
-                  <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#1d4ed8' }}>0ms</div>
-                  <div style={{ fontSize: '0.64rem', color: '#1e40af' }}>Deterministic rule floor evaluation</div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    value={channelDraft}
+                    onChange={(e) => setChannelDraft(e.target.value)}
+                    style={{
+                      flex: 1,
+                      background: '#FCFBF7',
+                      border: '1px solid rgba(31,40,35,0.12)',
+                      borderRadius: '10px',
+                      padding: '7px 11px',
+                      fontSize: '0.78rem'
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onChangeSyncChannel?.(channelDraft)}
+                    style={{
+                      background: '#588157',
+                      color: '#FFFFFF',
+                      border: 'none',
+                      borderRadius: '10px',
+                      padding: '7px 14px',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Save Room
+                  </button>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
+      </div>
+
+      {isContinuityModalOpen && (
+        <IncidentContinuityModal
+          onClose={() => setIsContinuityModalOpen(false)}
+          piiMasked={true}
+        />
       )}
     </div>
   );

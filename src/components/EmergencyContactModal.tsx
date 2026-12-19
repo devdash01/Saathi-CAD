@@ -48,6 +48,7 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
   const [activeTab, setActiveTab] = useState<'list' | 'add' | 'preview' | 'logs'>('list');
 
   // Form State for Adding / Editing
+  const [editingContactId, setEditingContactId] = useState<string | null>(null);
   const [formName, setFormName] = useState('');
   const [formPhone, setFormPhone] = useState('');
   const [formRel, setFormRel] = useState<ContactRelationship>('Sibling');
@@ -84,16 +85,32 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
       return;
     }
 
-    emergencyContactService.addContact({
-      name: formName.trim(),
-      phone: formPhone.trim(),
-      relationship: formRel,
-      notifyWhatsapp: formNotifyWhatsapp,
-      notifySms: formNotifySms,
-      isPrimary: formIsPrimary
-    });
+    if (editingContactId) {
+      const existing = contacts.find((c) => c.id === editingContactId);
+      if (existing) {
+        emergencyContactService.updateContact({
+          ...existing,
+          name: formName.trim(),
+          phone: formPhone.trim(),
+          relationship: formRel,
+          notifyWhatsapp: formNotifyWhatsapp,
+          notifySms: formNotifySms,
+          isPrimary: formIsPrimary
+        });
+      }
+    } else {
+      emergencyContactService.addContact({
+        name: formName.trim(),
+        phone: formPhone.trim(),
+        relationship: formRel,
+        notifyWhatsapp: formNotifyWhatsapp,
+        notifySms: formNotifySms,
+        isPrimary: formIsPrimary
+      });
+    }
 
     // Reset form
+    setEditingContactId(null);
     setFormName('');
     setFormPhone('');
     setFormRel('Sibling');
@@ -102,6 +119,22 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
     setFormIsPrimary(false);
     setFormError(null);
     setActiveTab('list');
+  };
+
+  const handleEditContact = (contact: EmergencyContact) => {
+    setEditingContactId(contact.id);
+    setFormName(contact.name);
+    setFormPhone(contact.phone);
+    setFormRel(contact.relationship);
+    setFormNotifyWhatsapp(contact.notifyWhatsapp);
+    setFormNotifySms(contact.notifySms);
+    setFormIsPrimary(Boolean(contact.isPrimary));
+    setFormError(null);
+    setActiveTab('add');
+  };
+
+  const handleSetPrimary = (contact: EmergencyContact) => {
+    emergencyContactService.updateContact({ ...contact, isPrimary: true });
   };
 
   const handleDeleteContact = (id: string, name: string) => {
@@ -196,47 +229,46 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
         style={{ maxWidth: '490px', maxHeight: '92vh', display: 'flex', flexDirection: 'column' }}
       >
         {/* Modal Grabber Handle */}
-        <div className="emergency-sheet-handle" style={{ background: '#cbd5e1' }} />
+        <div className="emergency-sheet-handle" style={{ background: '#D5D6C7' }} />
 
         {/* Modal Header */}
-        <div className="emergency-modal-header" style={{ paddingBottom: '12px', borderBottom: '1px solid #f1f5f9' }}>
+        <div className="emergency-modal-header" style={{ paddingBottom: '12px', borderBottom: '1px solid #E5E5DA', background: '#F4F1DE' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div
               style={{
                 width: 38,
                 height: 38,
                 borderRadius: '10px',
-                background: 'linear-gradient(135deg, #1e3a8a 0%, #1e40af 100%)',
+                background: '#588157',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#ffffff',
-                boxShadow: '0 4px 12px rgba(30, 58, 138, 0.25)'
+                color: '#FFFFFF'
               }}
             >
               <Users size={19} />
             </div>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <h2 style={{ fontSize: '1.05rem', margin: 0, fontWeight: 900, color: '#0f172a', letterSpacing: '-0.01em' }}>
-                  EMERGENCY CONTACTS (SOS)
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <h2 style={{ fontSize: '0.96rem', margin: 0, fontWeight: 700, color: '#26352D', letterSpacing: '-0.01em' }}>
+                  Emergency Contacts
                 </h2>
                 <span
                   style={{
-                    background: '#ecfdf5',
-                    color: '#065f46',
-                    border: '1px solid #a7f3d0',
+                    background: '#E6EFEA',
+                    color: '#344E41',
+                    border: '1px solid rgba(88, 129, 87, 0.28)',
                     fontSize: '0.62rem',
-                    fontWeight: 800,
-                    padding: '2px 6px',
-                    borderRadius: '4px'
+                    fontWeight: 600,
+                    padding: '2px 7px',
+                    borderRadius: '6px'
                   }}
                 >
                   WhatsApp &amp; SMS
                 </span>
               </div>
-              <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#475569', fontWeight: 500 }}>
-                Operator CAD details are automatically mirrored to your trusted circle
+              <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#737B73', fontWeight: 400 }}>
+                Operator CAD details can be mirrored to your trusted circle
               </p>
             </div>
           </div>
@@ -244,9 +276,9 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
             onClick={onClose}
             className="emergency-close-btn"
             title="Close"
-            style={{ background: '#f1f5f9', border: '1px solid #e2e8f0', color: '#475569' }}
+            style={{ background: '#EEF0E7', border: '1px solid #E5E5DA', color: '#26352D' }}
           >
-            <X size={18} color="#334155" />
+            <X size={17} color="#26352D" />
           </button>
         </div>
 
@@ -254,39 +286,38 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
         {activeReport && (activeReport.callerText || activeReport.triage.threats.length > 0) && (
           <div
             style={{
-              background: '#fef2f2',
-              border: '1.5px solid #ef4444',
+              background: '#FCE9E4',
+              border: '1px solid rgba(255, 111, 89, 0.45)',
               borderRadius: '10px',
               padding: '12px 14px',
               margin: '12px 16px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '8px',
-              boxShadow: '0 3px 12px rgba(239, 68, 68, 0.12)'
+              gap: '8px'
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <AlertTriangle size={16} color="#b91c1c" />
-                <span style={{ fontSize: '0.76rem', fontWeight: 900, color: '#991b1b', letterSpacing: '0.02em' }}>
+                <AlertTriangle size={15} color="#A62B19" />
+                <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#A62B19', letterSpacing: '0.02em' }}>
                   ACTIVE DISTRESS REPORT · {activeReport.id || 'INC-181'}
                 </span>
               </div>
               <span
                 style={{
-                  background: '#b91c1c',
-                  color: '#ffffff',
+                  background: '#FF6F59',
+                  color: '#FFFFFF',
                   fontSize: '0.62rem',
-                  fontWeight: 900,
+                  fontWeight: 700,
                   padding: '2px 7px',
-                  borderRadius: '4px'
+                  borderRadius: '6px'
                 }}
               >
                 {activeReport.urgencyLevel}
               </span>
             </div>
-            <div style={{ fontSize: '0.72rem', color: '#7f1d1d', lineHeight: 1.4, fontWeight: 500 }}>
-              Tap below to dispatch current Live GPS, transcript, and Police 112 ETA to{' '}
+            <div style={{ fontSize: '0.73rem', color: '#6E2316', lineHeight: 1.45, fontWeight: 400 }}>
+              Tap below to open a prefilled alert with live location, transcript, and incident reference for{' '}
               <strong>{primaryContact?.name || 'Emergency Contact'}</strong>:
             </div>
             {primaryContact && (
@@ -294,7 +325,7 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                 onClick={() => handleDispatchUnifiedAlert(primaryContact)}
                 className="btn-unified-sos-dispatch"
                 style={{ marginTop: '2px', padding: '10px 14px' }}
-                title="Send Live GPS & incident docket to WhatsApp & SMS in 1 tap"
+                title="Open Live GPS & incident summary in WhatsApp & SMS in 1 tap"
               >
                 <Zap size={15} />
                 <span>DISPATCH 1-TAP SOS (WHATSAPP + SMS)</span>
@@ -345,28 +376,28 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                   style={{
                     padding: '24px 16px',
                     textAlign: 'center',
-                    background: '#f8fafc',
-                    borderRadius: '12px',
-                    border: '1.5px dashed #cbd5e1'
+                    background: '#EEF0E7',
+                    borderRadius: '10px',
+                    border: '1px dashed #D5D6C7'
                   }}
                 >
-                  <Users size={32} color="#94a3b8" style={{ margin: '0 auto 8px' }} />
-                  <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#334155' }}>
+                  <Users size={30} color="#737B73" style={{ margin: '0 auto 8px' }} />
+                  <div style={{ fontSize: '0.86rem', fontWeight: 600, color: '#26352D' }}>
                     No Emergency Contacts Added Yet
                   </div>
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '4px', maxWidth: '300px', margin: '4px auto 12px' }}>
-                    Add trusted family or friends who should be immediately alerted via WhatsApp and SMS during an emergency.
+                  <div style={{ fontSize: '0.72rem', color: '#737B73', maxWidth: '300px', margin: '4px auto 12px' }}>
+                    Add trusted family or friends who should be alerted via WhatsApp and SMS during an emergency.
                   </div>
                   <button
                     onClick={() => setActiveTab('add')}
                     style={{
-                      background: '#2563eb',
-                      color: '#ffffff',
+                      background: '#588157',
+                      color: '#FFFFFF',
                       border: 'none',
                       borderRadius: '8px',
                       padding: '8px 16px',
                       fontSize: '0.78rem',
-                      fontWeight: 700,
+                      fontWeight: 600,
                       cursor: 'pointer'
                     }}
                   >
@@ -378,11 +409,11 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                   <div
                     key={contact.id}
                     style={{
-                      background: '#ffffff',
-                      border: contact.isPrimary ? '1.5px solid #3b82f6' : '1px solid #e2e8f0',
-                      borderRadius: '12px',
+                      background: '#FFFFFF',
+                      border: contact.isPrimary ? '1.5px solid #588157' : '1px solid #E5E5DA',
+                      borderRadius: '10px',
                       padding: '12px 14px',
-                      boxShadow: contact.isPrimary ? '0 2px 8px rgba(37,99,235,0.08)' : '0 1px 3px rgba(0,0,0,0.04)',
+                      boxShadow: '0 1px 3px rgba(38,53,45,0.04)',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '8px'
@@ -395,12 +426,12 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                             width: 36,
                             height: 36,
                             borderRadius: '50%',
-                            background: contact.isPrimary ? '#dbeafe' : '#f1f5f9',
-                            color: contact.isPrimary ? '#1d4ed8' : '#475569',
+                            background: contact.isPrimary ? '#E6EFEA' : '#EEF0E7',
+                            color: contact.isPrimary ? '#344E41' : '#26352D',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            fontWeight: 800,
+                            fontWeight: 700,
                             fontSize: '0.85rem'
                           }}
                         >
@@ -408,59 +439,97 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                         </div>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a' }}>
+                            <span style={{ fontSize: '0.86rem', fontWeight: 600, color: '#26352D' }}>
                               {contact.name}
                             </span>
                             {contact.isPrimary && (
                               <span
                                 style={{
-                                  background: '#2563eb',
-                                  color: '#ffffff',
+                                  background: '#588157',
+                                  color: '#FFFFFF',
                                   fontSize: '0.58rem',
-                                  fontWeight: 800,
+                                  fontWeight: 700,
                                   padding: '1px 6px',
-                                  borderRadius: '4px'
+                                  borderRadius: '5px'
                                 }}
                               >
                                 PRIMARY
                               </span>
                             )}
                           </div>
-                          <div style={{ fontSize: '0.72rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+                          <div style={{ fontSize: '0.72rem', color: '#737B73', display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
                             <span>{contact.relationship}</span>
                             <span>•</span>
-                            <span style={{ fontWeight: 600, color: '#334155' }}>{contact.phone}</span>
+                            <span style={{ fontWeight: 500, color: '#26352D', fontVariantNumeric: 'tabular-nums' }}>{contact.phone}</span>
                           </div>
                         </div>
                       </div>
 
-                      <button
-                        onClick={() => handleDeleteContact(contact.id, contact.name)}
-                        title="Remove contact"
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: '#94a3b8',
-                          cursor: 'pointer',
-                          padding: '4px'
-                        }}
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        {!contact.isPrimary && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetPrimary(contact)}
+                            title="Set as primary contact"
+                            style={{
+                              background: '#EEF0E7',
+                              border: '1px solid #E5E5DA',
+                              borderRadius: '6px',
+                              color: '#344E41',
+                              fontSize: '0.62rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              padding: '3px 7px'
+                            }}
+                          >
+                            Set Primary
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleEditContact(contact)}
+                          title="Edit contact"
+                          style={{
+                            background: '#EEF0E7',
+                            border: '1px solid #E5E5DA',
+                            borderRadius: '6px',
+                            color: '#26352D',
+                            fontSize: '0.62rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            padding: '3px 7px'
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => handleDeleteContact(contact.id, contact.name)}
+                          title="Remove contact"
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: '#737B73',
+                            cursor: 'pointer',
+                            padding: '4px'
+                          }}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </div>
 
                     {/* Channels & Direct Action Buttons */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid #f1f5f9' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '8px', borderTop: '1px solid #EEF0E7' }}>
                       <div style={{ display: 'flex', gap: '4px' }}>
                         {contact.notifyWhatsapp && (
                           <span
                             style={{
-                              background: '#dcfce7',
-                              color: '#15803d',
+                              background: '#E6EFEA',
+                              color: '#344E41',
                               fontSize: '0.62rem',
-                              fontWeight: 700,
-                              padding: '2px 6px',
-                              borderRadius: '4px',
+                              fontWeight: 600,
+                              padding: '2px 7px',
+                              borderRadius: '5px',
                               display: 'flex',
                               alignItems: 'center',
                               gap: '3px'
@@ -472,12 +541,12 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                         {contact.notifySms && (
                           <span
                             style={{
-                              background: '#e0f2fe',
-                              color: '#0369a1',
+                              background: '#E8EDE7',
+                              color: '#2F5246',
                               fontSize: '0.62rem',
-                              fontWeight: 700,
-                              padding: '2px 6px',
-                              borderRadius: '4px',
+                              fontWeight: 600,
+                              padding: '2px 7px',
+                              borderRadius: '5px',
                               display: 'flex',
                               alignItems: 'center',
                               gap: '3px'
@@ -511,13 +580,13 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
               <button
                 onClick={() => setActiveTab('add')}
                 style={{
-                  background: '#f8fafc',
-                  border: '1.5px dashed #cbd5e1',
+                  background: '#EEF0E7',
+                  border: '1px dashed #A3C4BC',
                   borderRadius: '10px',
                   padding: '10px',
-                  color: '#2563eb',
+                  color: '#344E41',
                   fontSize: '0.76rem',
-                  fontWeight: 700,
+                  fontWeight: 600,
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
@@ -538,11 +607,11 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
               {formError && (
                 <div
                   style={{
-                    background: '#fef2f2',
-                    border: '1px solid #fca5a5',
+                    background: '#FCE9E4',
+                    border: '1px solid rgba(255, 111, 89, 0.4)',
                     borderRadius: '8px',
                     padding: '8px 12px',
-                    color: '#b91c1c',
+                    color: '#A62B19',
                     fontSize: '0.72rem',
                     display: 'flex',
                     alignItems: 'center',
@@ -555,7 +624,7 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
               )}
 
               <div>
-                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
+                <label style={{ fontSize: '0.72rem', fontWeight: 600, color: '#26352D', display: 'block', marginBottom: '4px' }}>
                   Full Name *
                 </label>
                 <input
@@ -577,7 +646,7 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
               </div>
 
               <div>
-                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
+                <label style={{ fontSize: '0.72rem', fontWeight: 600, color: '#26352D', display: 'block', marginBottom: '4px' }}>
                   Mobile Phone Number *
                 </label>
                 <input
@@ -602,7 +671,7 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
               </div>
 
               <div>
-                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
+                <label style={{ fontSize: '0.72rem', fontWeight: 600, color: '#26352D', display: 'block', marginBottom: '4px' }}>
                   Relationship
                 </label>
                 <select
@@ -628,35 +697,35 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
               </div>
 
               {/* Notification Channel Toggles */}
-              <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#1e293b', marginBottom: '8px' }}>
+              <div style={{ background: '#EEF0E7', padding: '10px 12px', borderRadius: '8px', border: '1px solid #E5E5DA' }}>
+                <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#26352D', marginBottom: '8px' }}>
                   AUTOMATIC DISPATCH CHANNELS
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', cursor: 'pointer' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', cursor: 'pointer', color: '#26352D' }}>
                     <input
                       type="checkbox"
                       checked={formNotifyWhatsapp}
                       onChange={(e) => setFormNotifyWhatsapp(e.target.checked)}
-                      style={{ accentColor: '#25D366' }}
+                      style={{ accentColor: '#588157' }}
                     />
                     <span>Notify via WhatsApp (Direct text with GPS Map Link)</span>
                   </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', cursor: 'pointer' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', cursor: 'pointer', color: '#26352D' }}>
                     <input
                       type="checkbox"
                       checked={formNotifySms}
                       onChange={(e) => setFormNotifySms(e.target.checked)}
-                      style={{ accentColor: '#0284c7' }}
+                      style={{ accentColor: '#588157' }}
                     />
                     <span>Notify via Native SMS (Offline cellular text fallback)</span>
                   </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', cursor: 'pointer', marginTop: '2px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', cursor: 'pointer', marginTop: '2px', color: '#26352D' }}>
                     <input
                       type="checkbox"
                       checked={formIsPrimary}
                       onChange={(e) => setFormIsPrimary(e.target.checked)}
-                      style={{ accentColor: '#2563eb' }}
+                      style={{ accentColor: '#588157' }}
                     />
                     <span style={{ fontWeight: 600 }}>Set as Primary Emergency Contact</span>
                   </label>
@@ -666,16 +735,19 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '6px' }}>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('list')}
+                  onClick={() => {
+                    setEditingContactId(null);
+                    setActiveTab('list');
+                  }}
                   style={{
-                    background: '#ffffff',
-                    border: '1px solid #cbd5e1',
+                    background: '#FFFFFF',
+                    border: '1px solid #D5D6C7',
                     borderRadius: '8px',
                     padding: '9px',
                     fontSize: '0.76rem',
-                    fontWeight: 700,
+                    fontWeight: 600,
                     cursor: 'pointer',
-                    color: '#475569'
+                    color: '#26352D'
                   }}
                 >
                   Cancel
@@ -683,17 +755,17 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                 <button
                   type="submit"
                   style={{
-                    background: '#2563eb',
-                    color: '#ffffff',
+                    background: '#588157',
+                    color: '#FFFFFF',
                     border: 'none',
                     borderRadius: '8px',
                     padding: '9px',
                     fontSize: '0.76rem',
-                    fontWeight: 700,
+                    fontWeight: 600,
                     cursor: 'pointer'
                   }}
                 >
-                  Save Emergency Contact
+                  {editingContactId ? 'Update Emergency Contact' : 'Save Emergency Contact'}
                 </button>
               </div>
             </form>
@@ -703,15 +775,15 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
           {activeTab === 'preview' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#334155' }}>
+                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#26352D', letterSpacing: '0.03em' }}>
                   STRUCTURED SOS PAYLOAD SENT TO CONTACT
                 </span>
                 <button
                   onClick={handleCopyPreview}
                   style={{
-                    background: copiedPreview ? '#dcfce7' : '#f1f5f9',
-                    color: copiedPreview ? '#15803d' : '#334155',
-                    border: '1px solid #cbd5e1',
+                    background: copiedPreview ? '#E6EFEA' : '#EEF0E7',
+                    color: copiedPreview ? '#344E41' : '#26352D',
+                    border: '1px solid #D5D6C7',
                     borderRadius: '6px',
                     padding: '3px 8px',
                     fontSize: '0.64rem',
@@ -729,15 +801,15 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
 
               <div
                 style={{
-                  background: '#0f172a',
-                  color: '#f8fafc',
+                  background: '#EEF0E7',
+                  color: '#26352D',
                   padding: '12px 14px',
                   borderRadius: '10px',
                   fontSize: '0.72rem',
-                  fontFamily: 'monospace',
+                  fontFamily: 'var(--saathi-mono)',
                   whiteSpace: 'pre-wrap',
                   lineHeight: 1.5,
-                  border: '1px solid #334155',
+                  border: '1px solid #E5E5DA',
                   maxHeight: '260px',
                   overflowY: 'auto'
                 }}
@@ -745,10 +817,10 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                 {previewMessage}
               </div>
 
-              <div style={{ fontSize: '0.72rem', color: '#1e3a8a', background: '#eff6ff', padding: '10px 12px', borderRadius: '8px', border: '1px solid #bfdbfe', display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
-                <Shield size={16} color="#1d4ed8" style={{ flexShrink: 0, marginTop: '2px' }} />
+              <div style={{ fontSize: '0.72rem', color: '#344E41', background: '#E6EFEA', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(88,129,87,0.22)', display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+                <Shield size={16} color="#588157" style={{ flexShrink: 0, marginTop: '2px' }} />
                 <span>
-                  <strong>Every detail shared with the Operator</strong> is delivered to this contact, including exact live GPS coordinates, Google Maps clickable link, caller statement, Police 112 dispatch ETA, and ERSS CAD case identifier.
+                  <strong>Shared emergency details</strong> include available GPS coordinates, map link, caller statement, incident reference, and current agency status.
                 </span>
               </div>
             </div>
@@ -766,8 +838,8 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                   <div
                     key={log.id}
                     style={{
-                      background: '#ffffff',
-                      border: '1px solid #e2e8f0',
+                      background: '#FFFFFF',
+                      border: '1px solid #E5E5DA',
                       borderRadius: '8px',
                       padding: '8px 12px',
                       display: 'flex',
@@ -777,29 +849,29 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
                   >
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#0f172a' }}>
+                        <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#26352D' }}>
                           {log.contactName}
                         </span>
                         <span
                           style={{
-                            background: log.channel === 'whatsapp' ? '#dcfce7' : '#e0f2fe',
-                            color: log.channel === 'whatsapp' ? '#15803d' : '#0369a1',
+                            background: log.channel === 'whatsapp' ? '#E6EFEA' : '#EEF0E7',
+                            color: '#344E41',
                             fontSize: '0.58rem',
-                            fontWeight: 800,
-                            padding: '1px 5px',
-                            borderRadius: '3px'
+                            fontWeight: 700,
+                            padding: '1px 6px',
+                            borderRadius: '4px'
                           }}
                         >
                           {log.channel === 'whatsapp' ? 'WhatsApp' : 'SMS'}
                         </span>
                       </div>
-                      <div style={{ fontSize: '0.64rem', color: '#64748b', marginTop: '2px' }}>
+                      <div style={{ fontSize: '0.64rem', color: '#737B73', marginTop: '2px' }}>
                         {log.phone} • {new Date(log.sentAt).toLocaleTimeString()}
                       </div>
                     </div>
-                    <span style={{ fontSize: '0.64rem', color: '#16a34a', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '3px' }}>
+                    <span style={{ fontSize: '0.64rem', color: '#588157', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
                       <CheckCircle size={12} />
-                      <span>Dispatched</span>
+                      <span>Opened</span>
                     </span>
                   </div>
                 ))
@@ -809,7 +881,7 @@ export const EmergencyContactModal: React.FC<EmergencyContactModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="emergency-modal-footer" style={{ borderTop: '1px solid #e2e8f0', padding: '10px 16px' }}>
+        <div className="emergency-modal-footer" style={{ borderTop: '1px solid #E5E5DA', background: '#FFFEFA', padding: '12px 16px' }}>
           <button onClick={onClose} className="emergency-return-btn">
             Done &amp; Return to SAATHI
           </button>

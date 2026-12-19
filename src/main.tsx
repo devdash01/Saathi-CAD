@@ -1,6 +1,8 @@
 import { StrictMode, Component, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import './styles/tokens.css'
+import './styles/soft-minimal.css'
 import App from './App.tsx'
 
 interface Props {
@@ -35,8 +37,8 @@ class GlobalErrorBoundary extends Component<Props, State> {
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          background: '#0f172a',
-          color: '#ffffff',
+          background: '#F4F1DE',
+          color: '#222925',
           padding: '20px',
           fontFamily: 'Inter, system-ui, sans-serif',
           textAlign: 'center'
@@ -44,28 +46,40 @@ class GlobalErrorBoundary extends Component<Props, State> {
           <div style={{
             maxWidth: '480px',
             width: '100%',
-            background: '#1e293b',
-            border: '1.5px solid #ef4444',
-            borderRadius: '16px',
+            background: '#FFFFFF',
+            border: '1px solid rgba(255, 111, 89, 0.45)',
+            borderRadius: '14px',
             padding: '24px',
-            boxShadow: '0 8px 32px rgba(0,0,0,0.4)'
+            boxShadow: '0 8px 24px rgba(34, 41, 37, 0.08)'
           }}>
-            <div style={{ fontSize: '2rem', marginBottom: '8px' }}>🛡️</div>
-            <h1 style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0 0 8px 0', color: '#f8fafc' }}>
-              SAATHI Emergency Portal Recovery
+            <div style={{
+              width: 40,
+              height: 40,
+              margin: '0 auto 12px',
+              borderRadius: '10px',
+              background: '#FFF0ED',
+              color: '#B53523',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontWeight: 800,
+              fontSize: '0.9rem'
+            }}>181</div>
+            <h1 style={{ fontSize: '1.15rem', fontWeight: 700, margin: '0 0 8px 0', color: '#222925' }}>
+              SAATHI 181 Recovery
             </h1>
-            <p style={{ fontSize: '0.85rem', color: '#94a3b8', margin: '0 0 16px 0', lineHeight: 1.5 }}>
-              The application encountered an unexpected runtime state. Your safety connection is maintained.
+            <p style={{ fontSize: '0.84rem', color: '#5C6560', margin: '0 0 16px 0', lineHeight: 1.5 }}>
+              The interface encountered an unexpected error. If you need immediate help, dial 112 directly from your phone.
             </p>
 
             {this.state.error && (
               <div style={{
-                background: '#0f172a',
-                border: '1px solid #334155',
+                background: '#FCFBF7',
+                border: '1px solid rgba(34, 41, 37, 0.1)',
                 borderRadius: '8px',
                 padding: '10px',
-                fontSize: '0.75rem',
-                color: '#fca5a5',
+                fontSize: '0.74rem',
+                color: '#B53523',
                 fontFamily: 'monospace',
                 textAlign: 'left',
                 overflowX: 'auto',
@@ -80,33 +94,33 @@ class GlobalErrorBoundary extends Component<Props, State> {
               <button
                 onClick={() => window.location.reload()}
                 style={{
-                  background: '#2563eb',
-                  color: '#ffffff',
+                  background: '#588157',
+                  color: '#FFFFFF',
                   border: 'none',
                   borderRadius: '8px',
                   padding: '10px 16px',
-                  fontWeight: 700,
-                  fontSize: '0.88rem',
+                  fontWeight: 600,
+                  fontSize: '0.86rem',
                   cursor: 'pointer'
                 }}
               >
-                Reload SAATHI App
+                Reload SAATHI
               </button>
 
               <a
                 href="tel:112"
                 style={{
-                  background: '#dc2626',
-                  color: '#ffffff',
+                  background: '#FF6F59',
+                  color: '#FFFFFF',
                   textDecoration: 'none',
                   borderRadius: '8px',
                   padding: '10px 16px',
-                  fontWeight: 800,
-                  fontSize: '0.88rem',
+                  fontWeight: 700,
+                  fontSize: '0.86rem',
                   display: 'block'
                 }}
               >
-                Immediate Distress? Call Police 112
+                Immediate Emergency: Call 112
               </a>
             </div>
           </div>

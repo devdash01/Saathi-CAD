@@ -23,7 +23,8 @@ import { reportStorageService } from './services/reportStorageService';
 import { deviceLocationService, type DeviceLocationResult } from './services/deviceLocationService';
 import { cloudSyncService, type SyncStatus, type CloudSyncEvent } from './services/cloudSyncService';
 import { speechService } from './services/speechRecognitionService';
-import { BellRing, WifiOff, Radio } from 'lucide-react';
+import { SaathiShieldLogo } from './components/SaathiShieldLogo';
+import { BellRing, WifiOff } from 'lucide-react';
 
 export function App() {
   const [, startTransition] = useTransition();
@@ -110,7 +111,6 @@ export function App() {
   // Cloud Real-Time Sync State (Mobile Data & Global Cross-Device Link)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('disconnected');
   const [syncChannel, setSyncChannel] = useState<string>(() => cloudSyncService.getChannelId());
-  const [isEditingChannel, setIsEditingChannel] = useState<boolean>(false);
 
   // View Mode: 'split' (side-by-side) | 'phone' (citizen smartphone only) | 'cad' (operator CAD workstation only)
   const [viewMode, setViewMode] = useState<'split' | 'phone' | 'cad'>(() => {
@@ -1128,9 +1128,10 @@ export function App() {
       {!isOnline && (
         <div
           style={{
-            background: '#b45309',
-            color: '#fef3c7',
-            padding: '6px 20px',
+            background: '#F7EFE9',
+            borderBottom: '1px solid rgba(221, 190, 169, 0.8)',
+            color: '#7A4B2A',
+            padding: '7px 20px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -1150,9 +1151,9 @@ export function App() {
       {dispatchAlertToast && (
         <div
           style={{
-            background: 'var(--accent-red)',
-            color: 'white',
-            padding: '6px 20px',
+            background: '#588157',
+            color: '#FFFFFF',
+            padding: '7px 20px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -1167,113 +1168,21 @@ export function App() {
           </div>
           <button
             onClick={() => setDispatchAlertToast(null)}
-            style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', fontWeight: 700 }}
+            style={{ background: 'none', border: 'none', color: '#FFFFFF', cursor: 'pointer', fontWeight: 700 }}
           >
             ✕
           </button>
         </div>
       )}
 
-      {/* GLOBAL VIEW MODE SWITCHER BAR - Hidden in pure phone view for native mobile experience */}
+      {/* SLIM VIEW MODE SWITCHER BAR - Hidden in pure phone view */}
       {viewMode !== 'phone' && (
         <header className="global-app-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <img src="/logo.png" alt="Saathi" style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'contain' }} />
-            <span className="brand-logo-badge">SAATHI 112</span>
-            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#94a3b8' }}>
-              Emergency Response & CAD Platform
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <SaathiShieldLogo size={18} />
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#344E41', letterSpacing: '0.03em' }}>
+              SAATHI
             </span>
-          </div>
-
-          {/* Real-Time Cloud Link Indicator (Mobile Data & Wi-Fi Sync) */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              background: 'rgba(15, 23, 42, 0.75)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
-              padding: '4px 12px',
-              borderRadius: '20px',
-              fontSize: '0.74rem'
-            }}
-            title="Live Cloud Sync: Connects mobile app on 4G/5G mobile data with operator workstation"
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  backgroundColor:
-                    syncStatus === 'connected'
-                      ? '#10b981'
-                      : syncStatus === 'connecting'
-                      ? '#f59e0b'
-                      : '#ef4444',
-                  boxShadow: syncStatus === 'connected' ? '0 0 8px #10b981' : 'none'
-                }}
-              />
-              <Radio size={13} style={{ color: syncStatus === 'connected' ? '#10b981' : '#94a3b8' }} />
-              <span style={{ color: '#e2e8f0', fontWeight: 600 }}>
-                {syncStatus === 'connected'
-                  ? 'Cloud Sync: Active'
-                  : syncStatus === 'connecting'
-                  ? 'Connecting...'
-                  : 'Offline Sync'}
-              </span>
-            </div>
-
-            <span style={{ color: '#475569' }}>|</span>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <span style={{ color: '#94a3b8', fontSize: '0.7rem' }}>Room:</span>
-              {isEditingChannel ? (
-                <input
-                  type="text"
-                  value={syncChannel}
-                  onChange={(e) => setSyncChannel(e.target.value)}
-                  onBlur={() => {
-                    setIsEditingChannel(false);
-                    cloudSyncService.setChannelId(syncChannel);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      setIsEditingChannel(false);
-                      cloudSyncService.setChannelId(syncChannel);
-                    }
-                  }}
-                  style={{
-                    background: '#090d16',
-                    border: '1px solid #3b82f6',
-                    color: '#fff',
-                    fontSize: '0.72rem',
-                    padding: '2px 6px',
-                    borderRadius: '4px',
-                    width: '100px'
-                  }}
-                  autoFocus
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsEditingChannel(true)}
-                  title="Click to edit pairing room code for your mobile device"
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: '#38bdf8',
-                    fontWeight: 700,
-                    fontSize: '0.72rem',
-                    cursor: 'pointer',
-                    padding: 0,
-                    textDecoration: 'underline'
-                  }}
-                >
-                  #{syncChannel}
-                </button>
-              )}
-            </div>
           </div>
 
           <div className="view-mode-switcher-bar">
@@ -1290,7 +1199,7 @@ export function App() {
               }}
               id="btn-view-split"
             >
-              ⚡ Split View
+              Split View
             </button>
             <button
               type="button"
@@ -1305,7 +1214,7 @@ export function App() {
               }}
               id="btn-view-phone"
             >
-              📱 Citizen Phone Only
+              Citizen Phone
             </button>
             <button
               type="button"
@@ -1320,7 +1229,7 @@ export function App() {
               }}
               id="btn-view-cad"
             >
-              🖥️ Operator CAD Only
+              Operator CAD
             </button>
           </div>
         </header>
@@ -1341,7 +1250,7 @@ export function App() {
           className="desktop-floating-switch-btn"
           title="Switch to Operator Split View"
         >
-          🖥️ Split Console
+          Split Console
         </button>
       )}
 
@@ -1364,6 +1273,9 @@ export function App() {
               isLiveLocationSharing={activeReport.location.isLiveStreaming}
               onToggleLiveLocationSharing={handleToggleLiveLocationSharing}
               activeReport={activeReport}
+              allReports={allReports}
+              syncStatus={syncStatus}
+              isOnline={isOnline}
               onRetryReport={handleManualRetry}
               onManualLandmarkEntered={handleManualLandmarkEntered}
               onGpsLocationAcquired={handleGpsLocationAcquired}
@@ -1422,6 +1334,13 @@ export function App() {
               }}
               operatorSession={operatorSession}
               aiConfidence={activeReport.aiConfidence}
+              syncStatus={syncStatus}
+              isOnline={isOnline}
+              syncChannel={syncChannel}
+              onChangeSyncChannel={(ch) => {
+                setSyncChannel(ch);
+                cloudSyncService.setChannelId(ch);
+              }}
             />
           </div>
         )}

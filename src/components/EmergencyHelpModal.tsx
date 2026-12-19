@@ -62,7 +62,7 @@ export const EmergencyHelpModal: React.FC<EmergencyHelpModalProps> = ({
             </div>
           </div>
           <button onClick={onClose} className="emergency-close-btn" title="Close">
-            <X size={18} color="#94a3b8" />
+            <X size={17} color="#26352D" />
           </button>
         </div>
 
@@ -193,20 +193,20 @@ export const EmergencyHelpModal: React.FC<EmergencyHelpModalProps> = ({
                       <div
                         key={c.id}
                         style={{
-                          background: '#ffffff',
-                          border: '1px solid #cbd5e1',
+                          background: '#FFFFFF',
+                          border: '1px solid #E5E5DA',
                           borderRadius: '8px',
-                          padding: '10px',
+                          padding: '10px 12px',
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center'
                         }}
                       >
                         <div>
-                          <div style={{ fontWeight: 800, fontSize: '0.8rem', color: '#0f172a' }}>
-                            {c.name} <span style={{ fontSize: '0.66rem', color: '#64748b' }}>({c.relationship})</span>
+                          <div style={{ fontWeight: 600, fontSize: '0.8rem', color: '#26352D' }}>
+                            {c.name} <span style={{ fontSize: '0.66rem', color: '#737B73', fontWeight: 400 }}>({c.relationship})</span>
                           </div>
-                          <div style={{ fontSize: '0.68rem', color: '#475569' }}>{c.phone}</div>
+                          <div style={{ fontSize: '0.68rem', color: '#737B73' }}>{c.phone}</div>
                         </div>
 
                         <div>
@@ -268,25 +268,22 @@ export const EmergencyHelpModal: React.FC<EmergencyHelpModalProps> = ({
                               setSentContactIds((prev) => ({ ...prev, [c.id]: true }));
                             }}
                             style={{
-                              background: sentContactIds[c.id]
-                                ? 'linear-gradient(135deg, #059669 0%, #047857 100%)'
-                                : 'linear-gradient(135deg, #b91c1c 0%, #991b1b 100%)',
-                              color: '#ffffff',
+                              background: sentContactIds[c.id] ? '#588157' : '#FF6F59',
+                              color: '#FFFFFF',
                               border: 'none',
                               padding: '7px 12px',
-                              borderRadius: '6px',
+                              borderRadius: '8px',
                               fontSize: '0.72rem',
-                              fontWeight: 800,
+                              fontWeight: 600,
                               cursor: 'pointer',
                               display: 'flex',
                               alignItems: 'center',
-                              gap: '5px',
-                              boxShadow: '0 2px 8px rgba(185, 28, 28, 0.35)'
+                              gap: '5px'
                             }}
-                            title="Dispatch emergency message to WhatsApp and SMS together in 1 tap without opening external apps"
+                            title="Open prefilled emergency message in WhatsApp and SMS"
                           >
                             <Zap size={13} />
-                            <span>{sentContactIds[c.id] ? '✓ Delivered (WhatsApp + SMS)' : '1-Tap SOS (WhatsApp + SMS)'}</span>
+                            <span>{sentContactIds[c.id] ? 'Opened (Confirm Send)' : '1-Tap SOS (WhatsApp + SMS)'}</span>
                           </button>
                         </div>
                       </div>
@@ -294,7 +291,7 @@ export const EmergencyHelpModal: React.FC<EmergencyHelpModalProps> = ({
                   })}
                 </div>
               ) : (
-                <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '0.74rem' }}>
+                <div style={{ padding: '16px', textAlign: 'center', color: '#737B73', fontSize: '0.74rem' }}>
                   No emergency contacts configured.
                 </div>
               )}

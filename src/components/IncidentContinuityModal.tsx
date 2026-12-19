@@ -20,8 +20,8 @@ export const IncidentContinuityModal: React.FC<IncidentContinuityModalProps> = (
             <History size={22} color="#f59e0b" />
             <div>
               <h2 style={{ fontSize: '1.1rem', fontWeight: 800 }}>INCIDENT CONTINUITY & PATTERN RECOGNITION</h2>
-              <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                Preserving critical response history across call drops & correlating repeat incidents
+              <div style={{ fontSize: '0.75rem', color: '#5C6560' }}>
+                Preserving response history across call drops &amp; correlating repeat incidents (HMAC-SHA256 masked caller view)
               </div>
             </div>
           </div>
@@ -34,39 +34,40 @@ export const IncidentContinuityModal: React.FC<IncidentContinuityModalProps> = (
           {/* Repeat Caller Alert Banner */}
           <div
             style={{
-              background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.15) 0%, rgba(217, 119, 6, 0.05) 100%)',
-              border: '1px solid rgba(245, 158, 11, 0.4)',
-              borderRadius: 'var(--radius-md)',
-              padding: '16px 20px',
+              background: '#FEF3C7',
+              border: '1px solid rgba(217, 119, 6, 0.4)',
+              borderRadius: '10px',
+              padding: '14px 16px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '10px'
+              gap: '8px'
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertTriangle size={18} color="#f59e0b" />
-                <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#fde047' }}>
-                  CORRELATED REPEAT INCIDENT PATTERN DETECTED
+                <AlertTriangle size={17} color="#D97706" />
+                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#92400E' }}>
+                  DEMO CORRELATION VIEW — REPEAT PATTERN EXAMPLE
                 </span>
               </div>
 
               <span
                 style={{
-                  fontSize: '0.72rem',
-                  padding: '3px 8px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'rgba(245, 158, 11, 0.25)',
-                  color: '#fbbf24',
+                  fontSize: '0.68rem',
+                  padding: '2px 8px',
+                  borderRadius: '6px',
+                  background: '#FFFFFF',
+                  color: '#92400E',
+                  border: '1px solid rgba(217, 119, 6, 0.35)',
                   fontWeight: 700
                 }}
               >
-                CONFIDENCE: 94% CORRELATION
+                Sample 30-day window
               </span>
             </div>
 
-            <p style={{ fontSize: '0.82rem', color: '#fef3c7', lineHeight: 1.5 }}>
-              Current caller (<strong>{piiMasked ? '+91 98*** **412' : '+91 98101 44412'}</strong>) matches an earlier distress report recorded <strong>8 days ago</strong> in Rohini Sector 16. Threat profile has escalated from verbal harassment to immediate residential perimeter stalking.
+            <p style={{ fontSize: '0.79rem', color: '#78350F', lineHeight: 1.5, margin: 0 }}>
+              Example masked caller (<strong>{piiMasked ? '+91 98*** **412' : 'Verification required'}</strong>) illustrates how backend HMAC-SHA256 hash linkage surfaces prior incidents without exposing raw phone numbers. Backend database correlation endpoint is required for live production history.
             </p>
 
             <div
@@ -74,22 +75,24 @@ export const IncidentContinuityModal: React.FC<IncidentContinuityModalProps> = (
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                borderTop: '1px solid rgba(245, 158, 11, 0.2)',
-                paddingTop: '10px'
+                borderTop: '1px solid rgba(217, 119, 6, 0.25)',
+                paddingTop: '8px',
+                flexWrap: 'wrap',
+                gap: '6px'
               }}
             >
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', color: '#fde047', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.76rem', color: '#78350F', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={patternVerified}
                   onChange={(e) => setPatternVerified(e.target.checked)}
                 />
-                <span>Operator Human Verification: Confirm linkage to historical case #DEL-2026-89104</span>
+                <span>Operator verification: Confirm linkage to historical case #DEL-2026-89104</span>
               </label>
 
               {patternVerified && (
-                <span style={{ fontSize: '0.72rem', color: '#34d399', fontWeight: 600 }}>
-                  ✓ Pattern Verified by Operator
+                <span style={{ fontSize: '0.72rem', color: '#344E41', fontWeight: 700 }}>
+                  ✓ Verified by Operator
                 </span>
               )}
             </div>
@@ -97,66 +100,59 @@ export const IncidentContinuityModal: React.FC<IncidentContinuityModalProps> = (
 
           {/* Incident Timeline Cards */}
           <div>
-            <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#cbd5e1', marginBottom: '12px' }}>
-              Historical Incident Records for Sector & Caller Hash
+            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#222925', marginBottom: '10px' }}>
+              Sample Historical Records (Masked)
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {incidents.map((inc) => (
                 <div
                   key={inc.id}
                   style={{
-                    background: 'rgba(15, 23, 42, 0.7)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 'var(--radius-md)',
-                    padding: '16px',
+                    background: '#FCFBF7',
+                    border: '1px solid rgba(34, 41, 37, 0.1)',
+                    borderRadius: '10px',
+                    padding: '14px',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '10px'
+                    gap: '8px'
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#f8fafc', fontSize: '0.85rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontFamily: 'var(--saathi-mono)', fontWeight: 700, color: '#222925', fontSize: '0.82rem' }}>
                         Case {inc.caseId}
                       </span>
                       <span
-                        style={{
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: 'var(--radius-sm)',
-                          background: inc.urgency === 'CRITICAL' ? 'rgba(239, 68, 68, 0.2)' : 'rgba(245, 158, 11, 0.2)',
-                          color: inc.urgency === 'CRITICAL' ? '#fca5a5' : '#fcd34d'
-                        }}
+                        className={`saathi-badge ${inc.urgency === 'CRITICAL' ? 'p1' : inc.urgency === 'SEVERE' ? 'p2' : 'p3'}`}
                       >
                         {inc.urgency}
                       </span>
-                      <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{inc.status}</span>
+                      <span style={{ fontSize: '0.7rem', color: '#5C6560' }}>{inc.status}</span>
                     </div>
 
-                    <div style={{ fontSize: '0.75rem', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <div style={{ fontSize: '0.72rem', color: '#5C6560', display: 'flex', alignItems: 'center', gap: '4px' }}>
                       <Calendar size={13} />
                       <span>{inc.timestamp}</span>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '20px', fontSize: '0.78rem', color: '#cbd5e1' }}>
+                  <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.76rem', color: '#5C6560' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <MapPin size={13} color="#f87171" />
+                      <MapPin size={13} color="#FF6F59" />
                       <span>{inc.locationArea}</span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <Phone size={13} color="#94a3b8" />
-                      <span>{piiMasked ? inc.callerPhoneMasked : '+91 98101 44412'}</span>
+                      <Phone size={13} color="#5C6560" />
+                      <span>{inc.callerPhoneMasked}</span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <UserCheck size={13} color="#34d399" />
+                      <UserCheck size={13} color="#588157" />
                       <span>{inc.officerAssigned}</span>
                     </div>
                   </div>
 
-                  <div style={{ fontSize: '0.8rem', color: '#e2e8f0', background: 'rgba(0, 0, 0, 0.25)', padding: '8px 12px', borderRadius: 'var(--radius-sm)' }}>
+                  <div style={{ fontSize: '0.78rem', color: '#222925', background: '#FFFFFF', border: '1px solid rgba(34,41,37,0.08)', padding: '8px 10px', borderRadius: '7px' }}>
                     {inc.continuityNotes}
                   </div>
 
@@ -165,11 +161,11 @@ export const IncidentContinuityModal: React.FC<IncidentContinuityModalProps> = (
                       <span
                         key={idx}
                         style={{
-                          fontSize: '0.7rem',
-                          background: 'rgba(255, 255, 255, 0.05)',
+                          fontSize: '0.68rem',
+                          background: '#EDF3F1',
                           padding: '2px 8px',
-                          borderRadius: 'var(--radius-sm)',
-                          color: '#94a3b8'
+                          borderRadius: '5px',
+                          color: '#344E41'
                         }}
                       >
                         “{phrase}”
